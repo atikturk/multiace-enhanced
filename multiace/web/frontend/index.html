@@ -364,7 +364,7 @@
     <button class="inbox-dismiss" @click="dismissInbox"
             :title="t('ui.inbox.dismiss')">&times;</button>
   </div>
-  <main v-if="!panelMode">
+  <main v-if="!panelMode" :class="{'main-control-wide': tab === 'control'}">
     <section v-if="tab==='dashboard' && state.mode === 'normal'" class="normal-mode-hint">
       <h3>{{ t('ui.dashboard.normal_mode_title') }}</h3>
       <p>{{ t('ui.dashboard.normal_mode_msg') }}</p>
@@ -387,14 +387,68 @@
              class="wiring-overlay"
              :viewBox="wiringViewBox"
              preserveAspectRatio="none">
-          <path v-for="(p, i) in wiringPaths"
-                :key="i"
-                :d="p.d"
-                :stroke="p.color"
-                :stroke-width="p.width || 4"
-                fill="none"
-                :stroke-linecap="p.width === 2 ? 'square' : 'round'"
-                stroke-linejoin="miter"></path>
+          <!-- ENHANCED_2_PTFE_TUBE_V1 -->
+          <template v-for="p in wiringPaths"
+                    :key="'wire-'+p.ace+'-'+p.slot+'-'+p.toolhead">
+
+            <!-- PTFE borunun koyu dış kenarı -->
+            <path v-if="uiTheme === 'new'"
+                  :d="p.d"
+                  stroke="#43545d"
+                  :stroke-width="(p.width || 2) + 8"
+                  fill="none"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="e2-ptfe-outer"></path>
+
+            <!-- Beyaz PTFE boru -->
+            <path v-if="uiTheme === 'new'"
+                  :d="p.d"
+                  stroke="#dce5e9"
+                  :stroke-width="(p.width || 2) + 5"
+                  fill="none"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="e2-ptfe-inner"></path>
+
+            <!-- Filamentin ince kontrast kenarı -->
+            <path v-if="uiTheme === 'new'"
+                  :d="p.d"
+                  stroke="#35424a"
+                  stroke-width="4"
+                  pathLength="100"
+                  fill="none"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="e2-filament-outline"
+                  :class="'e2-filament-' + enhancedWirePhase(p)">
+            </path>
+
+            <!-- Gerçek filament rengi -->
+            <path :d="p.d"
+                  :stroke="p.color"
+                  :stroke-width="uiTheme === 'new' ? 2.8 : (p.width || 4)"
+                  pathLength="100"
+                  fill="none"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  class="e2-wire-base"
+                  :class="'e2-wire-' + enhancedWirePhase(p)">
+            </path>
+
+            <!-- İşlem sırasında hareket eden ışıklı uç -->
+            <path v-if="uiTheme === 'new'
+                        && enhancedWirePhase(p) !== 'linked'"
+                  :d="p.d"
+                  stroke="#ffffff"
+                  stroke-width="3.2"
+                  pathLength="100"
+                  fill="none"
+                  stroke-linecap="round"
+                  class="e2-wire-flow"
+                  :class="'e2-wire-flow-' + enhancedWirePhase(p)">
+            </path>
+          </template>
         </svg>
         <h3>{{ t('ui.dashboard.aces') }}</h3>
         <p v-if="visibleAces.length === 0 && !loadError" class="muted">
@@ -505,6 +559,14 @@
                   {{ needsReload(ace.idx, slot.idx) ? t('ui.dashboard.reload') : t('ui.dashboard.load') }}
                 </button>
               </div>
+            </div>
+            <!-- ENHANCED_2_ACE_VISUAL_V1 -->
+            <div v-if="uiTheme === 'new'"
+                 class="e2-device-plinth" aria-hidden="true">
+              <span class="e2-device-vents"></span>
+              <span class="e2-device-brand">ACE {{ dispIdx(ace.idx) }}</span>
+              <span class="e2-device-indicator"
+                    :class="{'e2-device-online': ace.connected === true}"></span>
             </div>
             <transition name="dry-fade">
               <div v-if="dryPanelOpen(ace.idx) && aceHasDryer(ace)" class="dry-panel" @click.stop>
@@ -634,6 +696,8 @@
           <article v-for="t_ in state.toolheads" :key="t_.idx"
                    :ref="el => setThEl(t_.idx, el)"
                    class="toolhead-card"
+                   :style="{'--th-accent': t_.color
+                       ? gaugeColor(t_.color) : '#64727b'}"
                    :class="{empty: !t_.module_exist, present: t_.head_source_known && !t_.load_failed, 'load-failed': t_.load_failed, unknown: !t_.head_source_known && t_.filament_at_extruder && !t_.manual && !t_.feeder, manual: t_.manual, feeder: t_.feeder, 'feeder-empty': t_.feeder && !t_.filament_detected, 'op-loading': toolheadOps[t_.idx] === 'loading', 'op-unloading': toolheadOps[t_.idx] === 'unloading', 'nt-head': state.mode === 'head', 'nt-set-open': !!thSettingsOpen[t_.idx]}">
             <h2>T{{ dispIdx(t_.idx) }}<em v-if="uiTheme === 'new' && state.mode === 'head' && t_.module_exist"
                 class="nt-th-tag" :class="{'nt-tag-feeder': t_.feeder}">{{ t_.feeder ? t('ui.dashboard.feeder') : 'MMU ' + dispIdx(headAceOf(t_.idx)) }}</em>
@@ -647,6 +711,112 @@
                     :style="{background: t_.color}"></span>
             </h2>
             <span v-if="uiTheme === 'new'" class="nt-th-mat">{{ headGaugeText(t_) || '\u00a0' }}</span>
+            <!-- ENHANCED_2_TOOLHEAD_U1_V1 -->
+            <span v-if="uiTheme === 'new'"
+                  class="e2-u1-head"
+                  :class="{
+                    'e2-u1-loaded': t_.filament_at_extruder === true,
+                    'e2-u1-moving': !!toolheadOps[t_.idx],
+                    'e2-u1-fault': !!t_.load_failed
+                  }"
+                  :style="{'--e2-filament': gaugeColor(t_.color)}"
+                  aria-hidden="true">
+              <svg viewBox="0 0 96 122" xmlns="http://www.w3.org/2000/svg">
+                <defs>
+                  <linearGradient id="u1BodyFront" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#f7f8f9"/>
+                    <stop offset=".52" stop-color="#d7dadd"/>
+                    <stop offset="1" stop-color="#b7bcc1"/>
+                  </linearGradient>
+                  <linearGradient id="u1BodySide" x1="0" y1="0" x2="1" y2="1">
+                    <stop offset="0" stop-color="#e6e8eb"/>
+                    <stop offset=".6" stop-color="#c5c9ce"/>
+                    <stop offset="1" stop-color="#aeb4ba"/>
+                  </linearGradient>
+                  <radialGradient id="u1Lens" cx=".5" cy=".45" r=".6">
+                    <stop offset="0" stop-color="#ffd84b"/>
+                    <stop offset=".55" stop-color="#f2b818"/>
+                    <stop offset="1" stop-color="#a56a00"/>
+                  </radialGradient>
+                </defs>
+
+                <!-- filament entry -->
+                <path class="e2-u1-filament"
+                      d="M48 0 V20"
+                      stroke="var(--e2-filament)"
+                      stroke-width="4.5"
+                      stroke-linecap="round"
+                      fill="none"/>
+
+                <!-- top carriage -->
+                <rect x="23" y="8" width="50" height="10" rx="2"
+                      fill="#26343c" stroke="#5d727d" />
+                <rect x="40" y="2" width="16" height="11" rx="3"
+                      fill="#1c272d" stroke="#71848f"/>
+
+                <!-- rear rail hint -->
+                <rect x="69" y="24" width="18" height="56" rx="4"
+                      fill="#11181d" opacity=".95"/>
+                <rect x="73" y="29" width="10" height="46" rx="3"
+                      fill="#2a3942"/>
+
+                <!-- body -->
+                <path d="M27 18
+                         L64 18
+                         Q72 18 76 25
+                         L76 90
+                         Q76 98 68 103
+                         L29 103
+                         Q20 100 19 91
+                         L19 28
+                         Q19 21 27 18 Z"
+                      fill="url(#u1BodyFront)"
+                      stroke="#8e959b"
+                      stroke-width="1.2"/>
+
+                <!-- side volume -->
+                <path d="M64 18
+                         Q78 20 83 30
+                         L83 86
+                         Q81 96 68 103
+                         L68 26
+                         Q68 21 64 18 Z"
+                      fill="url(#u1BodySide)"
+                      stroke="#92979c"
+                      stroke-width="1"/>
+
+                <!-- body seam -->
+                <path d="M24 56 H72" stroke="#c3c7cb" stroke-width="1" opacity=".55"/>
+                <path d="M24 57 H72" stroke="#9ea5ab" stroke-width="1" opacity=".35"/>
+
+                <!-- logo bar area (text yok, sadece alan hissi) -->
+                <rect x="30" y="34" width="27" height="8" rx="2"
+                      fill="#d3d7da" opacity=".75"/>
+
+                <!-- front lens bezel -->
+                <circle cx="48" cy="59" r="18"
+                        fill="#5f4a25" opacity=".85"/>
+                <circle cx="48" cy="59" r="16"
+                        fill="#7f5a12"/>
+                <circle cx="48" cy="59" r="13.5"
+                        fill="url(#u1Lens)"
+                        stroke="#ffd86b"
+                        stroke-width="1.1"/>
+
+                <!-- status light -->
+                <circle class="e2-u1-led" cx="67" cy="28" r="3.1"/>
+
+                <!-- nozzle block -->
+                <rect x="37" y="100" width="22" height="8" rx="2"
+                      fill="#8a9198" stroke="#5d646b"/>
+                <path d="M41 108 H55 L52 115 H44 Z"
+                      fill="#d2b078" stroke="#876945"/>
+                <path d="M46 115 H50 L49 121 H47 Z"
+                      fill="#e3bf83" stroke="#876945"/>
+              </svg>
+            </span>
+
+
             <span v-if="uiTheme === 'new' && !t_.feeder && !t_.manual" class="nt-spool nt-spool-th"><i></i><span class="nt-core"><span class="nt-fill"
                   :style="{'--p': headGaugePct(t_), '--c': gaugeColor(t_.color)}"></span></span><i></i></span>
             <!-- The tile is a SIBLING of the title, not inside it: in the h2
@@ -1700,6 +1870,244 @@
           </template>
         </div>
 
+      <!-- Enhanced 2.0: restored PAXX print card -->
+<!-- MultiACE Enhanced — Print Control Center -->
+        <section
+          class="print-control-center"
+          :class="'print-state-' + enhancedPrintStateClass(enhancedPrintStatus.state)">
+
+          <div class="print-control-accent"></div>
+
+          <header class="print-control-header">
+            <div>
+              <span class="print-control-eyebrow">{{ "BASKI KONTROL MERKEZİ" }}</span>
+              <h2>{{ "Baskı Durumu" }}</h2>
+            </div>
+
+            <span
+              class="print-status-badge"
+              :class="enhancedPrintStateClass(enhancedPrintStatus.state)">
+              <i></i>
+              {{ enhancedPrintStateLabel(enhancedPrintStatus.state) }}
+            </span>
+          </header>
+
+          <template v-if="enhancedPrintActive">
+            <div class="print-job-row">
+              <div class="print-file-block">
+                <span class="print-file-label">{{ "AKTİF DOSYA" }}</span>
+                <strong :title="enhancedPrintStatus.filename">
+                  {{ enhancedFormatPrintFilename(enhancedPrintStatus.filename) }}
+                </strong>
+              </div>
+
+              <strong class="print-percent">
+                {{ Number(enhancedPrintStatus.progress_percent || 0).toFixed(1) }}%
+              </strong>
+            </div>
+
+            <div
+              class="print-progress-track"
+              role="progressbar"
+              :aria-valuenow="Number(enhancedPrintStatus.progress_percent || 0)"
+              aria-valuemin="0"
+              aria-valuemax="100">
+              <div
+                class="print-progress-fill"
+                :style="enhancedPrintProgressStyle">
+              </div>
+            </div>
+
+            <div class="print-metrics-grid">
+              <div class="print-metric">
+                <span>{{ "GEÇEN SÜRE" }}</span>
+                <strong>
+                  {{ enhancedFormatPrintTime(enhancedPrintStatus.print_duration) }}
+                </strong>
+              </div>
+
+              <div class="print-metric">
+                <span>{{ "KALAN SÜRE" }}</span>
+                <strong>
+                  {{ enhancedFormatPrintTime(enhancedPrintStatus.remaining_time) }}
+                </strong>
+              </div>
+
+              <div class="print-metric">
+                <span>{{ "TAHMİNİ BİTİŞ" }}</span>
+                <strong>
+                  {{ enhancedFormatFinishTime(enhancedPrintStatus.estimated_finish) }}
+                </strong>
+              </div>
+
+              <div class="print-metric">
+                <span>{{ "KATMAN" }}</span>
+                <strong>
+                  <template v-if="enhancedPrintStatus.current_layer != null">
+                    {{ enhancedPrintStatus.current_layer }}
+                    <template v-if="enhancedPrintStatus.total_layer != null">
+                      / {{ enhancedPrintStatus.total_layer }}
+                    </template>
+                  </template>
+                  <template v-else>–</template>
+                </strong>
+              </div>
+
+              <div class="print-metric">
+                <span>{{ "KULLANILAN FİLAMENT" }}</span>
+                <strong>
+                  {{ enhancedFormatFilamentUsed(enhancedPrintStatus.filament_used) }}
+                </strong>
+              </div>
+
+              <div class="print-metric">
+                <span>{{ "TOPLAM BASKI SÜRESİ" }}</span>
+                <strong>
+                  {{ enhancedFormatPrintTime(enhancedPrintStatus.total_duration) }}
+                </strong>
+              </div>
+            </div>
+
+            <div
+              class="active-print-filament"
+              :class="{unavailable: !enhancedActivePrintFilament}"
+              :style="enhancedActiveFilamentColorStyle()">
+
+              <div class="active-filament-heading">
+                <span class="active-filament-eyebrow">
+                  {{ "AKTİF FİLAMENT" }}
+                </span>
+
+                <strong>
+                  {{ enhancedActiveFilamentTitle() }}
+                </strong>
+              </div>
+
+              <template v-if="enhancedActivePrintFilament">
+                <div class="active-filament-location">
+                  <span class="active-filament-color"></span>
+
+                  <div>
+                    <small>{{ "KAYNAK" }}</small>
+                    <strong>
+                      ACE {{ dispIdx(enhancedActivePrintFilament.ace) }}
+                      ·
+                      {{ "Yuva" }} {{ dispIdx(enhancedActivePrintFilament.slot) }}
+                    </strong>
+                  </div>
+                </div>
+
+                <div class="active-filament-detail">
+                  <small>{{ "MALZEME" }}</small>
+                  <strong>
+                    {{ enhancedActivePrintFilament.material || "Bilinmiyor" }}
+                  </strong>
+                </div>
+
+                <div class="active-filament-detail">
+                  <small>{{ "MARKA" }}</small>
+                  <strong>
+                    {{ enhancedActivePrintFilament.vendor || "Bilinmiyor" }}
+                  </strong>
+                </div>
+
+                <div
+                  v-if="enhancedActivePrintFilament.spool_id != null"
+                  class="active-filament-detail">
+                  <small>Spoolman</small>
+                  <strong>
+                    Spool #{{ enhancedActivePrintFilament.spool_id }}
+                  </strong>
+                </div>
+
+                <div
+                  v-if="enhancedActivePrintFilament.remaining_weight != null"
+                  class="active-filament-detail">
+                  <small>{{ "KALAN AĞIRLIK" }}</small>
+                  <strong>
+                    {{
+                      Math.round(
+                        Number(enhancedActivePrintFilament.remaining_weight) || 0
+                      )
+                    }} g
+                  </strong>
+                </div>
+              </template>
+
+              <div v-else class="active-filament-empty">
+                {{ "Aktif ACE yuvası belirlenemedi" }}
+              </div>
+            </div>
+
+            <p
+              v-if="enhancedPrintStatus.message"
+              class="print-status-message">
+              {{ enhancedPrintStatus.message }}
+            </p>
+
+            <div class="print-control-actions">
+              <button
+                v-if="String(enhancedPrintStatus.state).toLowerCase() === 'printing'"
+                class="print-action pause"
+                @click="sendPrintControl('pause')"
+                :disabled="!!printCtlBusy">
+                <span class="print-action-icon">Ⅱ</span>
+                <span>
+                  <small>
+                    {{ printCtlBusy === 'pause' ? "Lütfen bekleyin" : "BASKI KONTROLÜ" }}
+                  </small>
+                  <strong>
+                    {{ printCtlBusy === 'pause' ? "Duraklatılıyor" : "Duraklat" }}
+                  </strong>
+                </span>
+              </button>
+
+              <button
+                v-if="String(enhancedPrintStatus.state).toLowerCase() === 'paused'"
+                class="print-action resume"
+                @click="sendPrintControl('resume')"
+                :disabled="!!printCtlBusy">
+                <span class="print-action-icon">▶</span>
+                <span>
+                  <small>
+                    {{ printCtlBusy === 'resume' ? "Lütfen bekleyin" : "BASKI KONTROLÜ" }}
+                  </small>
+                  <strong>
+                    {{ printCtlBusy === 'resume' ? "Devam ettiriliyor" : "Devam Et" }}
+                  </strong>
+                </span>
+              </button>
+
+              <button
+                class="print-action cancel"
+                @click="printCtlCancel"
+                :disabled="!!printCtlBusy">
+                <span class="print-action-icon">■</span>
+                <span>
+                  <small>
+                    {{ printCtlBusy === 'cancel' ? "Lütfen bekleyin" : "DİKKAT" }}
+                  </small>
+                  <strong>
+                    {{ printCtlBusy === 'cancel' ? "İptal ediliyor" : "Baskıyı İptal Et" }}
+                  </strong>
+                </span>
+              </button>
+            </div>
+          </template>
+
+          <div v-else class="print-idle-state">
+            <div class="print-idle-icon">
+              <span></span>
+            </div>
+
+            <div>
+              <strong>{{ "Aktif baskı yok" }}</strong>
+              <p>{{ "Yazıcı yeni baskı için hazır." }}</p>
+            </div>
+          </div>
+        </section>
+      </div>
+
         <div class="control-print">
           <h3>{{ t('ui.control.print') }}</h3>
           <p v-if="printCtlError" class="error small">{{ printCtlError }}</p>
@@ -1710,6 +2118,7 @@
             <span v-if="printCtl.filename" class="muted small pc-file">{{ printCtl.filename }}</span>
             <span v-if="printCtl.message" class="muted small">{{ printCtl.message }}</span>
           </div>
+
 
           <label class="pc-row">
             <span>{{ t('ui.control.speed') }}</span>
@@ -1850,7 +2259,86 @@
                     @click="printCtlRestart('printer')">{{ t('ui.restart.printer_btn') }}</button>
           </div>
         </div>
-      </div>
+
+      <!-- Enhanced 2.0: restored PAXX temperature card -->
+<!-- MultiACE Enhanced V5 Temperature Panel -->
+        <section class="temperature-panel">
+          <div class="temperature-panel-header">
+            <div>
+              <span class="temperature-panel-eyebrow">{{ t('ui.controls.thermal') }}</span>
+              <h2>{{ t('ui.controls.temperature_control') }}</h2>
+            </div>
+
+            <span class="temperature-live-badge">
+              ● {{ t('ui.controls.live') }}
+            </span>
+          </div>
+
+          <div class="temperature-grid">
+            <article
+              v-for="temp in enhancedTemperatures"
+              :key="temp.object"
+              class="temperature-card"
+              :class="'temperature-kind-' + temp.kind">
+
+              <div class="temperature-card-head">
+                <strong>{{ enhancedTemperatureDisplayLabel(temp) }}</strong>
+
+                <span class="temperature-current">
+                  {{ enhancedFormatTemperature(temp.temperature) }} °C
+                </span>
+              </div>
+
+              <div
+                v-if="enhancedTemperatureControllable(temp)"
+                class="temperature-target-row">
+
+                <label>
+                  <small>{{ t('ui.controls.target') }}</small>
+
+                  <span class="temperature-input-wrap">
+                    <input
+                      type="number"
+                      min="0"
+                      max="350"
+                      step="1"
+                      :value="enhancedTemperatureDraftValue(temp)"
+                      :disabled="!!enhancedTemperatureBusy[temp.object]"
+                      @input="enhancedSetTemperatureDraft(temp, $event.target.value)"
+                      @keyup.enter="enhancedSetTemperature(temp, enhancedTemperatureDraftValue(temp))">
+                    <span>°C</span>
+                  </span>
+                </label>
+
+                <button
+                  class="temperature-set-btn"
+                  :disabled="!!enhancedTemperatureBusy[temp.object]"
+                  @click="enhancedSetTemperature(
+                    temp,
+                    enhancedTemperatureDraftValue(temp)
+                  )">
+
+                  {{
+                    enhancedTemperatureBusy[temp.object]
+                      ? '...'
+                      : t('ui.controls.set')
+                  }}
+                </button>
+              </div>
+
+              <div
+                v-else
+                class="temperature-readonly">
+
+                <small>{{ t('ui.controls.ambient_sensor') }}</small>
+                <strong>
+                  {{ enhancedFormatTemperature(temp.temperature) }} °C
+                </strong>
+              </div>
+
+            </article>
+          </div>
+        </section>
 
       <div class="control-console">
         <h3>{{ t('ui.control.console') }}</h3>
@@ -1869,6 +2357,22 @@
           </label>
           <button @click="loadConsole">{{ t('ui.common.reload') }}</button>
         </div>
+
+        <form class="console-send-form" @submit.prevent="sendConsoleCommand">
+          <input type="text" v-model="consoleCommand"
+                 placeholder="Klipper komutu (ör. M105)"
+                 aria-label="Klipper komutu"
+                 autocomplete="off" spellcheck="false"
+                 :disabled="consoleCommandBusy"
+                 maxlength="512">
+          <button type="submit"
+                  :disabled="consoleCommandBusy || !consoleCommand.trim()">
+            {{ consoleCommandBusy ? 'Gönderiliyor…' : 'Gönder' }}
+          </button>
+        </form>
+        <p v-if="consoleCommandError" class="error small">
+          {{ consoleCommandError }}
+        </p>
       </div>
     </section>
 

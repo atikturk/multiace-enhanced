@@ -2007,6 +2007,22 @@ createApp({
     }
     const wiringPaths = ref([]);
     const wiringViewBox = ref("0 0 100 100");
+
+    // ENHANCED_2_WIRING_ANIMATION_V1
+    // Gerçek MultiACE çalışma durumuna göre bağlantı hareketi.
+    function enhancedWirePhase(p) {
+      const headOp = toolheadOps.value[p.toolhead];
+      if (headOp === "loading" || headOp === "unloading")
+        return headOp;
+
+      const ace = state.aces.find(a => a.idx === p.ace);
+      const slot = ace?.slots?.find(s => s.idx === p.slot);
+      if (slot?.state === "loading") return "loading";
+      if (slot?.state === "unloading") return "unloading";
+
+      return "linked";
+    }
+
     function recomputeWiring() {
       const c = wiringContainerEl.value;
       if (!c) { wiringPaths.value = []; return; }
@@ -2021,7 +2037,10 @@ createApp({
         const sb = sEl.getBoundingClientRect();
         const tb = tEl.getBoundingClientRect();
         const x1 = sb.left + sb.width / 2 - cb.left;
-        const y1 = sb.bottom - cb.top;
+        const card = sEl.closest(".ace-card");
+        const y1 = square && card
+          ? card.getBoundingClientRect().bottom - cb.top
+          : sb.bottom - cb.top;
         const x2 = tb.left + tb.width / 2 - cb.left;
         const y2 = tb.top - cb.top;
         if (!square) {
@@ -2029,6 +2048,7 @@ createApp({
           lines.push({
             d: `M${x1},${y1} C${x1},${midY} ${x2},${midY} ${x2},${y2}`,
             color: w.color || "#888", width: 4,
+            ace: w.ace, slot: w.slot, toolhead: w.toolhead,
           });
           continue;
         }
@@ -2039,13 +2059,14 @@ createApp({
         const bandTop = (aceEl ? aceEl.getBoundingClientRect().bottom : y1) - cb.top;
         const bandBot = headEl.getBoundingClientRect().top - cb.top;
         lines.push({x1, y1, x2, y2, bandTop, bandBot,
-                    color: w.color || "#888", width: 2});
+                    color: w.color || "#888", width: 2,
+                    ace: w.ace, slot: w.slot, toolhead: w.toolhead});
       }
       if (square) {
         // Stagger the horizontal runs inside the band so lines that cross
         // the same stretch stay apart.
         const sq = lines.filter((l) => l.d === undefined)
-          .sort((a, b) => a.x2 - b.x2);
+          .sort((a, b) => b.x2 - a.x2);
         sq.forEach((l, i) => {
           const h = Math.max(0, l.bandBot - l.bandTop);
           const y = l.bandTop + h * (i + 1) / (sq.length + 1);
@@ -9624,6 +9645,253 @@ createApp({
       nozzle: {temp: null, target: null}, bed: {temp: null, target: null},
       progress: 0, message: "", state: "", filename: "",
     });
+
+    // Enhanced 2.0: PAXX Print Control Center / MultiACE 1.94 adapter
+    const enhancedPrintActive = computed(() =>
+      ["printing", "paused"].includes(String(printCtl.state || "").toLowerCase()));
+
+    const enhancedPrintStatus = computed(() => {
+      const num = v => v == null || v === "" || !Number.isFinite(Number(v))
+        ? null : Number(v);
+      const elapsed = num(printCtl.elapsed_s);
+      const remaining = num(printCtl.remaining_s);
+      return {
+        state: printCtl.state || "standby",
+        filename: printCtl.filename || "",
+        progress_percent: num(printCtl.progress) ?? 0,
+        print_duration: elapsed,
+        remaining_time: remaining,
+        estimated_finish: printCtl.finish_at ?? null,
+        total_duration: num(printCtl.total_duration_s) ??
+          (elapsed != null && remaining != null ? elapsed + remaining : null),
+        current_layer: num(printCtl.current_layer),
+        total_layer: num(printCtl.total_layer),
+        filament_used: num(printCtl.filament_used),
+        message: printCtl.message || ""
+      };
+    });
+
+    const enhancedPrintProgressStyle = computed(() => ({
+      width: Math.max(0, Math.min(100,
+        Number(printCtl.progress) || 0)) + "%"
+    }));
+
+    function enhancedPrintStateClass(value) {
+      const s = String(value || "").toLowerCase();
+      if (s === "printing" || s === "paused" || s === "complete") return s;
+      if (["error", "cancelled", "canceled"].includes(s)) return "error";
+      return "idle";
+    }
+
+    function enhancedPrintStateLabel(value) {
+      const s = String(value || "").toLowerCase();
+      return ({
+        printing: "YAZDIRILIYOR",
+        paused: "DURAKLATILDI",
+        complete: "TAMAMLANDI",
+        cancelled: "İPTAL EDİLDİ",
+        canceled: "İPTAL EDİLDİ",
+        error: "HATA",
+        standby: "HAZIR",
+        idle: "HAZIR"
+      })[s] || s.toUpperCase();
+    }
+
+    function enhancedFormatPrintTime(seconds) {
+      if (seconds == null || seconds === "") return "–";
+      const n = Number(seconds);
+      if (!Number.isFinite(n) || n < 0) return "–";
+      const s = Math.floor(n);
+      return [Math.floor(s / 3600), Math.floor(s % 3600 / 60), s % 60]
+        .map(v => String(v).padStart(2, "0")).join(":");
+    }
+
+    function enhancedFormatFinishTime(value) {
+      if (value == null || value === "") return "–";
+      const n = Number(value);
+      if (!Number.isFinite(n)) return String(value);
+      if (n <= 0) return "–";
+      return new Date(n * 1000).toLocaleTimeString([], {
+        hour: "2-digit", minute: "2-digit"
+      });
+    }
+
+    function enhancedFormatFilamentUsed(value) {
+      if (value == null || !Number.isFinite(Number(value))) return "–";
+      const mm = Number(value);
+      return mm >= 1000 ? (mm / 1000).toFixed(2) + " m"
+        : Math.round(mm) + " mm";
+    }
+
+    function enhancedFormatPrintFilename(value) {
+      let s = String(value || "").trim();
+      if (!s) return "İsimsiz baskı";
+      try { s = decodeURIComponent(s); } catch (_) {}
+      return s.replace(/\.gcode$/i, "").replace(/[_-]+/g, " ")
+        .replace(/\s+/g, " ").trim();
+    }
+
+    const enhancedActivePrintFilament = computed(() => {
+      const active = state.active_toolhead ?? state.active_tool;
+      if (active == null) return null;
+      const th = (state.toolheads || []).find(
+        x => Number(x.idx) === Number(active));
+      if (!th || th.head_source_known === false ||
+          th.ace == null || th.slot == null) return null;
+      const ace = (state.aces || []).find(
+        x => Number(x.idx) === Number(th.ace));
+      const slot = (ace?.slots || []).find(
+        x => Number(x.idx) === Number(th.slot));
+      if (!slot) return null;
+      const sp = slot.spoolman || {};
+      return {
+        ace: th.ace, slot: th.slot,
+        vendor: sp.vendor || slot.brand || slot.vendor || "",
+        material: sp.material || slot.material || "",
+        subtype: sp.subtype || slot.subtype || slot.sku || "",
+        color: sp.color || slot.color || "#777777",
+        spool_id: sp.spool_id ?? null,
+        remaining_weight: sp.remaining_weight ?? null
+      };
+    });
+
+    function enhancedActiveFilamentColorStyle() {
+      const c = String(enhancedActivePrintFilament.value?.color || "");
+      return {"--active-filament-color":
+        /^#[0-9a-fA-F]{6}$/.test(c) ? c : "#777777"};
+    }
+
+    function enhancedActiveFilamentTitle() {
+      const f = enhancedActivePrintFilament.value;
+      if (!f) return "Aktif filament bilgisi alınamadı";
+      return [f.vendor, f.material, f.subtype].filter(Boolean).join(" · ")
+        || "Filament yüklü";
+    }
+
+
+    // Enhanced 2.0: PAXX temperature card adapter
+    const enhancedTemperatureBusy = reactive({});
+    const enhancedTemperatureDraft = reactive({});
+
+    const enhancedTemperatures = computed(() => {
+      if (Array.isArray(printCtl.temperatures)
+          && printCtl.temperatures.length) {
+        return printCtl.temperatures;
+      }
+
+      // Older mock fixtures and backends: available telemetry only.
+      const result = [];
+
+      if (printCtl.bed) {
+        result.push({
+          object: "heater_bed",
+          label: "Bed",
+          kind: "bed",
+          temperature: printCtl.bed.temp,
+          target: printCtl.bed.target
+        });
+      }
+
+      if (printCtl.nozzle) {
+        result.push({
+          object: "extruder",
+          label: "E0 Nozzle",
+          kind: "nozzle",
+          temperature: printCtl.nozzle.temp,
+          target: printCtl.nozzle.target
+        });
+      }
+
+      if (printCtl.enclosure?.temp != null) {
+        result.push({
+          object: "temperature_sensor cavity",
+          label: "Cavity",
+          kind: "cavity",
+          temperature: printCtl.enclosure.temp,
+          target: null
+        });
+      }
+
+      return result;
+    });
+
+    function enhancedTemperatureDisplayLabel(item) {
+      const obj = String(item?.object || "");
+      if (obj === "heater_bed")
+        return t("ui.controls.temp_bed");
+      if (obj === "temperature_sensor cavity")
+        return t("ui.controls.temp_chamber");
+
+      const match = /^extruder(\d*)$/.exec(obj);
+      if (match)
+        return t("ui.controls.temp_nozzle", {n: match[1] || "0"});
+
+      return item?.label || obj;
+    }
+
+    function enhancedFormatTemperature(value) {
+      if (value == null || value === "") return "–";
+      const n = Number(value);
+      return Number.isFinite(n) ? n.toFixed(1) : "–";
+    }
+
+    function enhancedTemperatureControllable(item) {
+      return !!item
+        && item.kind !== "cavity"
+        && item.object
+        && item.target != null;
+    }
+
+    function enhancedTemperatureDraftValue(item) {
+      const key = String(item?.object || "");
+      if (Object.prototype.hasOwnProperty.call(
+          enhancedTemperatureDraft, key)) {
+        return enhancedTemperatureDraft[key];
+      }
+      return item.target == null ? 0 : item.target;
+    }
+
+    function enhancedSetTemperatureDraft(item, value) {
+      enhancedTemperatureDraft[String(item.object)] = value;
+    }
+
+    async function enhancedSetTemperature(item, rawTarget) {
+      if (!enhancedTemperatureControllable(item)) return;
+
+      const target = Number(rawTarget);
+      if (rawTarget === "" || !Number.isFinite(target)
+          || target < 0 || target > 350) {
+        window.alert(t("ui.controls.invalid_temperature"));
+        return;
+      }
+
+      const obj = String(item.object);
+      if (enhancedTemperatureBusy[obj]) return;
+      enhancedTemperatureBusy[obj] = true;
+
+      try {
+        const response = await fetch(`${API}/temperature`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({object: obj, target})
+        });
+
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.ok === false) {
+          throw new Error(result.detail || `HTTP ${response.status}`);
+        }
+
+        delete enhancedTemperatureDraft[obj];
+        await loadPrintControl();
+      } catch (error) {
+        window.alert(t("ui.controls.temperature_failed", {
+          error: String(error.message || error)
+        }));
+      } finally {
+        enhancedTemperatureBusy[obj] = false;
+      }
+    }
+
     const printCtlLimits = reactive({
       ranges: {speed: {min: 25, max: 300}, flow: {min: 75, max: 125},
                fan: {min: 0, max: 100}},
@@ -9834,6 +10102,56 @@ createApp({
     const consoleLines = ref([]);
     const consoleFollow = ref(safeStore.getItem("multiace.console.follow") !== "0");
     const consoleEl = ref(null);
+
+    // Enhanced 2.0: interactive Klipper console
+    const consoleCommand = ref("");
+    const consoleCommandBusy = ref(false);
+    const consoleCommandError = ref("");
+    let consoleDemoId = 0;
+
+    async function sendConsoleCommand() {
+      const script = consoleCommand.value.trim();
+      if (!script || consoleCommandBusy.value) return;
+      consoleCommandBusy.value = true;
+      consoleCommandError.value = "";
+      try {
+        const response = await fetch(`${API}/console`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({script})
+        });
+        const result = await response.json().catch(() => ({}));
+        if (!response.ok || result.ok === false) {
+          throw new Error(result.detail || `HTTP ${response.status}`);
+        }
+
+        if (result.mock) {
+          const ts = Date.now() / 1000;
+          consoleLines.value.push({
+            id: `demo-command-${++consoleDemoId}`,
+            ts, kind: "command", msg: script
+          });
+          consoleLines.value.push({
+            id: `demo-response-${++consoleDemoId}`,
+            ts, kind: "response",
+            msg: "// DEMO: Komut yazıcıya gönderilmedi."
+          });
+          if (consoleFollow.value) nextTick(() => {
+            if (consoleEl.value)
+              consoleEl.value.scrollTop = consoleEl.value.scrollHeight;
+          });
+        } else {
+          await loadConsole();
+        }
+
+        consoleCommand.value = "";
+      } catch (error) {
+        consoleCommandError.value = error.message || String(error);
+      } finally {
+        consoleCommandBusy.value = false;
+      }
+    }
+
     let lastConsoleId = 0;
     watch(consoleFollow,
           v => safeStore.setItem("multiace.console.follow", v ? "1" : "0"));
@@ -10487,6 +10805,16 @@ createApp({
       navItems, topItems, subItems, topActive, openNav,
       cams, camList, camSecond, setCamSecond, camVisible, controlShown,
       MMU_CAM, mmuTileEl, setMmuEl, mmuTileTaken,
+      enhancedPrintStatus, enhancedPrintActive, enhancedPrintProgressStyle,
+      enhancedPrintStateClass, enhancedPrintStateLabel,
+      enhancedFormatPrintTime, enhancedFormatFinishTime,
+      enhancedFormatFilamentUsed, enhancedFormatPrintFilename,
+      enhancedActivePrintFilament, enhancedActiveFilamentColorStyle,
+      enhancedActiveFilamentTitle,
+      enhancedTemperatures, enhancedTemperatureBusy,
+      enhancedTemperatureDisplayLabel, enhancedFormatTemperature,
+      enhancedTemperatureControllable, enhancedTemperatureDraftValue,
+      enhancedSetTemperatureDraft, enhancedSetTemperature,
       printCtl, printCtlLimits, printCtlDraft, printCtlBusy, printCtlError, printCtlCan,
       printCtlNotice, printCtlQueued, printCtlRestart, printCtlRestartBlocked,
       printCtlTempDraft, printCtlTempShown,
@@ -10494,6 +10822,7 @@ createApp({
       printCtlSlide, printCtlRelease, printCtlReset, printCtlHeat, printCtlCancel,
       sendPrintControl,
       consoleLines, consoleFollow, consoleEl, loadConsole, consoleTime,
+      consoleCommand, consoleCommandBusy, consoleCommandError, sendConsoleCommand,
       plugins, refreshPlugins, pluginIframeSrc,
       notifications, notifWarnOnly, notifTime, dismissNotification, dismissAllNotifications, browserNotify, browserNotifyMsg, browserNotifySupported, setBrowserNotify, notifyPush, saveNotifyPush, setNotifyPushOn, testNotifyPush,
       confirmDialog, okConfirm, altConfirm, cancelConfirm, confirmInputError,
@@ -10502,6 +10831,7 @@ createApp({
       screenFps, screenEtag,
       screenDown, screenMove, screenUp,
       wiringContainerEl, setSlotEl, setThEl, wiringPaths, wiringViewBox,
+      enhancedWirePhase,
       t, dispIdx, language, languages, setLanguage,
       picker, openPicker, closePicker, savePicker, clearPickerOverride, pickerMaterials,
       pickerDb, pickerVendors, currentSubtypes,

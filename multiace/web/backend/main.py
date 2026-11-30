@@ -2664,6 +2664,33 @@ async def console_logs(request: Request, lines: int = 100,
     out = [ln for ln in _console_lines if ln["id"] > since_id]
     return {"lines": out[-n:], "buffer_max": CONSOLE_BUFFER_MAX}
 
+
+class _ConsoleCommandPayload(BaseModel):
+    script: str
+
+@app.post("/api/console")
+async def console_send(request: Request, req: _ConsoleCommandPayload) -> dict:
+    """Send one console command through Moonraker."""
+    script = req.script.strip()
+    if not script or len(script) > 512 or "\\n" in script or "\\r" in script:
+        raise HTTPException(400, "Invalid console command")
+
+    if _mock_enabled(request):
+        return {"ok": True, "mock": True}
+
+    try:
+        await _mr_post("/printer/gcode/script", {"script": script},
+                       timeout=180.0)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            exc.response.status_code,
+            f"moonraker: {exc.response.text[:500]}"
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"moonraker: {exc}")
+
+    return {"ok": True, "mock": False}
+
 # ---------------------------------------------------------------------------
 # Live print control: verbs, not G-code
 # ---------------------------------------------------------------------------
@@ -2827,6 +2854,11 @@ def _enclosure_state(status: dict):
 def _print_control_state(status: dict) -> dict:
     """Speed, flow, fan, temperatures and progress, READ BACK from
     Moonraker so a change made on the printer's display shows up here."""
+    stats = status.get("print_stats") or {}
+    try:
+        elapsed_s = round(max(0.0, float(stats.get("print_duration") or 0)), 1)
+    except (TypeError, ValueError, OverflowError):
+        elapsed_s = None
     gm = status.get("gcode_move") or {}
     ext = status.get(_active_extruder(status)) or {}
     bed = status.get("heater_bed") or {}
@@ -2835,6 +2867,29 @@ def _print_control_state(status: dict) -> dict:
         z_offset = round(float(homing[2]), 3)
     except (TypeError, ValueError, IndexError):
         z_offset = 0.0
+
+    temp_items = []
+
+    def add_temperature(obj, label, kind):
+        reading = status.get(obj)
+        if not isinstance(reading, dict):
+            return
+        if reading.get("temperature") is None and reading.get("target") is None:
+            return
+        temp_items.append({
+            "object": obj,
+            "label": label,
+            "kind": kind,
+            "temperature": reading.get("temperature"),
+            "target": reading.get("target"),
+            "power": reading.get("power"),
+        })
+
+    add_temperature("heater_bed", "Bed", "bed")
+    for idx, extruder_name in enumerate(_EXTRUDERS):
+        add_temperature(extruder_name, f"E{idx} Nozzle", "nozzle")
+    add_temperature(CAVITY_SENSOR, "Cavity", "cavity")
+
     return {
         "speed_factor":   _pct(gm.get("speed_factor")),
         "extrude_factor": _pct(gm.get("extrude_factor")),
@@ -2843,12 +2898,14 @@ def _print_control_state(status: dict) -> dict:
         "light":          _chamber_light_pct(status),
         "detection":      _defect_detection_on(status),
         "enclosure":      _enclosure_state(status),
+        "temperatures": temp_items,
         "nozzle": {"temp": ext.get("temperature"), "target": ext.get("target")},
         "bed":    {"temp": bed.get("temperature"), "target": bed.get("target")},
         "progress": round(float(
             (status.get("virtual_sdcard") or {}).get("progress") or 0.0) * 100.0, 1),
         "message":  (status.get("display_status") or {}).get("message") or "",
         "state":    (status.get("print_stats") or {}).get("state") or "",
+        "elapsed_s": elapsed_s,
         "filename": (status.get("print_stats") or {}).get("filename") or "",
     }
 
@@ -2944,6 +3001,53 @@ async def print_control_state(request: Request) -> dict:
         return _print_control_state(await _print_status())
     except httpx.HTTPError as e:
         raise HTTPException(502, f"moonraker: {e}")
+
+
+class EnhancedTemperatureRequest(BaseModel):
+    object: str
+    target: float
+
+@app.post("/api/temperature")
+async def enhanced_temperature_set(
+        request: Request, req: EnhancedTemperatureRequest) -> dict:
+    import math
+
+    obj = req.object.strip()
+    allowed = {"heater_bed", "extruder", "extruder1",
+               "extruder2", "extruder3"}
+
+    if obj not in allowed:
+        raise HTTPException(400, "unknown temperature object")
+
+    target = float(req.target)
+    if not math.isfinite(target) or not 0 <= target <= 350:
+        raise HTTPException(400, "invalid target temperature")
+
+    if _mock_enabled(request):
+        return {"ok": True, "mock": True,
+                "object": obj, "target": target}
+
+    await _require_object(obj, obj)
+    heater_type = "bed" if obj == "heater_bed" else "nozzle"
+    low, high = await _heater_limits(heater_type, extruder=obj)
+
+    if target != 0 and not low <= target <= high:
+        raise HTTPException(
+            400, f"target must be between {low} and {high} °C"
+        )
+
+    try:
+        await _mr_post("/printer/gcode/script", {
+            "script": f"SET_HEATER_TEMPERATURE HEATER={obj} TARGET={target:g}"
+        }, timeout=30.0)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(exc.response.status_code,
+                            f"moonraker: {exc.response.text[:500]}")
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"moonraker: {exc}")
+
+    return {"ok": True, "mock": False,
+            "object": obj, "target": target}
 
 @app.post("/api/print-control")
 async def print_control(request: Request, req: PrintControl) -> dict:

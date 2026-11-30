@@ -1820,3 +1820,642 @@ html[data-theme="new"] .history-row:hover { background: var(--nt-sel); }
 html[data-theme="new"] .history-detail td { background: var(--nt-sel); }
 html[data-theme="new"] .history-stat { padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
 html[data-theme="new"] .history-stat .ok { color: var(--nt-ok); }
+
+
+/* Enhanced 2.0 Print Time Card */
+.pc-status.pc-time-summary {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 12px 0 16px;
+    padding: 16px;
+    border: 1px solid #15bdc6;
+    border-radius: 10px;
+    background: rgba(21, 189, 198, 0.08);
+}
+
+.pc-time-summary-title {
+    color: #15bdc6;
+    font-size: 16px;
+    font-weight: 700;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(21,189,198,0.3);
+}
+
+.pc-time-summary .pill {
+    display: block;
+    padding: 8px;
+}
+
+.pc-time-summary .muted.small {
+    font-size: 14px;
+}
+
+
+/* ==============================================================
+   ENHANCED_2_ACE_VISUAL_V1
+   Original Enhanced 2.0 device appearance.
+   Supports 1-4 units without changing spool data or controls.
+   ============================================================== */
+
+/* 1 ACE: one large device; 2-4 ACEs: maximum two columns. */
+html[data-theme="new"] .ace-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 560px));
+    max-width: 1144px;
+    gap: 24px;
+    justify-content: start;
+    align-items: start;
+}
+
+html[data-theme="new"] .ace-grid > .ace-card:only-child {
+    grid-column: 1 / -1;
+    width: min(560px, 100%);
+}
+
+html[data-theme="new"] .ace-grid.ace-grid-right {
+    justify-content: end;
+}
+
+html[data-theme="new"] .ace-grid.ace-grid-right > .ace-card:only-child {
+    justify-self: end;
+}
+
+@media (max-width: 950px) {
+    html[data-theme="new"] .ace-grid {
+        grid-template-columns: minmax(0, 560px);
+    }
+    html[data-theme="new"] .ace-grid > .ace-card:only-child {
+        grid-column: 1;
+    }
+}
+
+/* Device body: dark metallic chassis with a tinted front cover. */
+html[data-theme="new"] .ace-grid > .ace-card {
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid #42515a;
+    border-radius: 12px 12px 18px 18px;
+    background: linear-gradient(
+        145deg, #27333c 0%, #151d23 48%, #0e1519 100%
+    );
+    box-shadow:
+        0 17px 28px -12px rgba(0,0,0,.7),
+        inset 1px 1px 0 rgba(255,255,255,.14),
+        inset -2px -2px 0 rgba(0,0,0,.45);
+}
+
+html[data-theme="new"] .ace-grid > .ace-card.primary {
+    border-color: var(--accent);
+}
+
+html[data-theme="new"] .ace-grid .ace-card > h2 {
+    position: relative;
+    z-index: 2;
+    min-height: 48px;
+    background: linear-gradient(
+        180deg, #313d45 0%, #1b272e 75%, #131c22 100%
+    );
+    border-bottom: 1px solid #465158;
+}
+
+html[data-theme="new"] .ace-grid .ace-card > .slot-row {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 10px 10px 0;
+    border: 1px solid #364950;
+    border-radius: 9px 9px 3px 3px;
+    background:
+        linear-gradient(150deg,
+            rgba(138,171,184,.10),
+            rgba(2,9,13,.12) 48%,
+            rgba(2,9,13,.40)),
+        #10191e;
+    box-shadow:
+        inset 0 9px 19px rgba(0,0,0,.45),
+        inset 1px 1px 0 rgba(210,234,240,.07);
+    overflow: hidden;
+}
+
+html[data-theme="new"] .ace-grid .slot-cell {
+    border-right-color: rgba(118,150,159,.20);
+}
+
+html[data-theme="new"] .ace-grid .nt-slot-img {
+    background:
+        radial-gradient(ellipse at 50% 70%,
+          rgba(126,159,170,.12), transparent 66%);
+    border-bottom-color: rgba(118,150,159,.17);
+}
+
+/* Keep the existing gram-based --p and actual --c colour variables. */
+html[data-theme="new"] .ace-grid .nt-slot-img .nt-spool {
+    filter: drop-shadow(5px 7px 4px rgba(0,0,0,.55));
+}
+
+html[data-theme="new"] .ace-grid .nt-slot-img .nt-spool > i {
+    border: 1px solid rgba(152,169,178,.37);
+    border-radius: 4px;
+    background: linear-gradient(
+        90deg, #38454e, #82929b 35%, #2a3941 80%
+    );
+}
+
+html[data-theme="new"] .ace-grid .nt-slot-img .nt-core {
+    background: linear-gradient(
+        90deg, #172127, #27323a 50%, #10181d
+    );
+    border: 1px solid rgba(137,158,169,.24);
+}
+
+/* Lower housing makes four slot images feel like one ACE device. */
+html[data-theme="new"] .e2-device-plinth {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 45px;
+    padding: 0 17px;
+    background: linear-gradient(
+        170deg, #35424b 0%, #253039 34%,
+        #182228 68%, #0e171b 100%
+    );
+    border-top: 2px solid #43545e;
+    box-shadow: inset 0 2px 0 rgba(255,255,255,.09);
+    pointer-events: none;
+}
+
+html[data-theme="new"] .e2-device-vents {
+    width: 58px;
+    height: 16px;
+    opacity: .55;
+    border-radius: 2px;
+    background: repeating-linear-gradient(
+        90deg,
+        #0a1115 0 3px,
+        #475761 3px 4px,
+        transparent 4px 7px
+    );
+}
+
+html[data-theme="new"] .e2-device-brand {
+    margin-left: auto;
+    color: #aab6bd;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .16em;
+    text-shadow: 0 1px 2px #000;
+}
+
+html[data-theme="new"] .e2-device-indicator {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-radius: 50%;
+    background: #5c6265;
+    box-shadow: inset 0 1px 2px #14191c;
+}
+
+html[data-theme="new"] .e2-device-indicator.e2-device-online {
+    background: #69dbb3;
+    box-shadow: 0 0 9px rgba(105,219,179,.55);
+}
+
+html[data-theme="new"] .ace-grid .ace-card.offline
+.e2-device-indicator {
+    background: #a25050;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .ace-grid .ace-card {
+        transition: none;
+    }
+}
+
+
+/* ========================================================
+   ENHANCED_2_TOOLHEAD_U1_V1
+   Snapmaker U1 inspired original printhead visual
+   ======================================================== */
+
+html[data-theme="new"] .toolhead-card {
+    position: relative;
+    overflow: hidden;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 108px;
+    grid-template-rows: 22px 23px 43px auto auto;
+    min-height: 150px;
+    background:
+      linear-gradient(145deg, rgba(108,132,144,.07), transparent 45%),
+      var(--card);
+    border-color: #33444d;
+}
+
+html[data-theme="new"] .toolhead-card.present {
+    border-color: #4a7c72;
+}
+
+html[data-theme="new"] .toolhead-card.load-failed {
+    border-color: #a35d53;
+}
+
+html[data-theme="new"] .e2-u1-head {
+    grid-area: gauge;
+    align-self: center;
+    justify-self: end;
+    width: 76px;
+    height: 98px;
+    margin-right: 6px;
+    position: relative;
+    pointer-events: none;
+    filter: drop-shadow(3px 7px 5px rgba(0,0,0,.45));
+}
+
+html[data-theme="new"] .e2-u1-head svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+html[data-theme="new"] .e2-u1-filament {
+    opacity: .22;
+    transition: opacity .28s ease;
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-loaded .e2-u1-filament {
+    opacity: 1;
+}
+
+html[data-theme="new"] .e2-u1-led {
+    fill: #788289;
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-loaded .e2-u1-led {
+    fill: #64d9b1;
+    filter: drop-shadow(0 0 4px rgba(100,217,177,.75));
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-fault .e2-u1-led {
+    fill: #f06f68;
+    filter: drop-shadow(0 0 4px rgba(240,111,104,.55));
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-moving .e2-u1-led {
+    fill: #efbd60;
+    animation: e2-u1-led-pulse .95s ease-in-out infinite;
+}
+
+@keyframes e2-u1-led-pulse {
+    0%,100% { opacity: .4; }
+    50% { opacity: 1; }
+}
+
+/* existing source spool stays visible */
+html[data-theme="new"] .toolhead-card .nt-spool-th {
+    grid-area: gauge;
+    align-self: center;
+    justify-self: start;
+    margin: 0 0 0 4px;
+    height: 40px;
+    z-index: 1;
+}
+
+html[data-theme="new"] .toolhead-card .nt-spool-th .nt-core {
+    width: 15px;
+}
+
+html[data-theme="new"] .toolhead-card .feeder-tile {
+    grid-area: gauge;
+    align-self: center;
+    justify-self: start;
+    margin: 0 0 0 4px;
+    width: 25px;
+    height: 40px;
+    z-index: 2;
+}
+
+@media (max-width: 600px) {
+    html[data-theme="new"] .toolhead-card {
+        grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 96px;
+    }
+    html[data-theme="new"] .e2-u1-head {
+        width: 68px;
+        height: 88px;
+        margin-right: 3px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .e2-u1-head * {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+
+/* ENHANCED_2_TOOLHEAD_COLOR_V2 */
+
+/* Kafa kartının kenarı ve arka planı filament renginde. */
+html[data-theme="new"] .toolhead-card {
+    border-color: color-mix(
+        in srgb, var(--th-accent) 55%, #4b626c
+    );
+    background:
+        linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--th-accent) 17%, transparent),
+            transparent 68%
+        ),
+        var(--card);
+}
+
+/* Kartın üzerinde filament renk şeridi. */
+html[data-theme="new"] .toolhead-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: var(--th-accent);
+    border-bottom: 1px solid rgba(255,255,255,.16);
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* Yükleme hatası kırmızı kalır. */
+html[data-theme="new"] .toolhead-card.load-failed {
+    border-color: #b6564e;
+}
+
+/* Eski küçük dekoratif makara kaldırılır. */
+html[data-theme="new"] .toolhead-card .nt-spool-th {
+    display: none !important;
+}
+
+/* Feeder/Manual düzenleme düğmesi görünmez tıklama
+   alanı olarak U1 kafa görselinin üzerinde kalır. */
+html[data-theme="new"] .toolhead-card:has(.e2-u1-head)
+.feeder-tile {
+    grid-area: gauge;
+    justify-self: end;
+    align-self: center;
+    width: 76px;
+    height: 98px;
+    margin: 0 6px 0 0;
+    padding: 0;
+    border: 0 !important;
+    background: none !important;
+    background-image: none !important;
+    opacity: 0;
+    z-index: 3;
+    cursor: pointer;
+}
+
+/* Kafa görseli sağda, yazılar solda. */
+html[data-theme="new"] .e2-u1-head {
+    margin-right: 10px;
+}
+
+/* Siyah/beyaz filamentlerde yazılar okunaklı kalır. */
+html[data-theme="new"] .toolhead-card .nt-th-mat {
+    color: var(--fg);
+}
+
+
+/* ENHANCED_2_TOOLHEAD_COLOR_V3
+   Belirgin, filament rengine dayalı tam kart boyaması. */
+
+html[data-theme="new"] .toolhead-grid .toolhead-card {
+    background: linear-gradient(
+        125deg,
+        color-mix(in srgb, var(--th-accent, #64727b) 38%, #131b20) 0%,
+        color-mix(in srgb, var(--th-accent, #64727b) 28%, #10191e) 55%,
+        color-mix(in srgb, var(--th-accent, #64727b) 20%, #0b1317) 100%
+    );
+    border-color: color-mix(
+        in srgb,
+        var(--th-accent, #64727b) 78%,
+        #71818a
+    );
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.12),
+        inset 0 0 25px rgba(0,0,0,.10);
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card.present:not(.load-failed) {
+    border-color: color-mix(
+        in srgb,
+        var(--th-accent, #64727b) 78%,
+        #71818a
+    );
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card.load-failed {
+    border-color: #d05d50;
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card .nt-th-mat {
+    color: var(--fg);
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card .nt-spool-th {
+    display: none !important;
+}
+
+
+/* ENHANCED_2_WIRING_ANIMATION_V1 */
+
+/* Yeni bağlantı ilk kez göründüğünde çizilerek oluşur. */
+html[data-theme="new"] .wiring-overlay .e2-wire-base {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 0;
+    animation: e2-wire-draw .9s ease-out both;
+    filter: drop-shadow(0 0 2px rgba(190,215,225,.35));
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-loading {
+    animation: e2-wire-draw 1.5s ease-out both;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-unloading {
+    animation: e2-wire-retract 1.5s ease-in both;
+}
+
+/* Yükleme boyunca ACE -> kafa yönünde hareketli ışık. */
+html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+    stroke-dasharray: 10 90;
+    stroke-dashoffset: 100;
+    opacity: .95;
+    filter: brightness(1.35) drop-shadow(0 0 3px currentColor);
+    pointer-events: none;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-loading {
+    animation: e2-wire-flow-forward 1.3s linear infinite;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-unloading {
+    animation: e2-wire-flow-reverse 1.3s linear infinite;
+}
+
+@keyframes e2-wire-draw {
+    from { stroke-dashoffset: 100; }
+    to   { stroke-dashoffset: 0; }
+}
+
+@keyframes e2-wire-retract {
+    from { stroke-dashoffset: 0; }
+    to   { stroke-dashoffset: 100; }
+}
+
+@keyframes e2-wire-flow-forward {
+    from { stroke-dashoffset: 100; }
+    to   { stroke-dashoffset: 0; }
+}
+
+@keyframes e2-wire-flow-reverse {
+    from { stroke-dashoffset: 0; }
+    to   { stroke-dashoffset: 100; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .wiring-overlay .e2-wire-base,
+    html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+        animation: none !important;
+    }
+
+    html[data-theme="new"] .wiring-overlay .e2-wire-base {
+        stroke-dashoffset: 0;
+    }
+
+    html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+        display: none;
+    }
+}
+
+
+/* ==========================================================
+   ENHANCED_2_PTFE_TUBE_V1
+   White PTFE tubes and slow, coloured filament travel
+   ========================================================== */
+
+html[data-theme="new"] .wiring-overlay .e2-ptfe-outer {
+    opacity: .95;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-ptfe-inner {
+    opacity: .96;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,.6));
+}
+
+/* Filament ve çevresindeki kenarlık birlikte çizilir. */
+html[data-theme="new"] .wiring-overlay .e2-filament-outline,
+html[data-theme="new"] .wiring-overlay .e2-wire-base {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 0;
+    animation: e2-wire-draw 4.8s ease-in-out both;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-loading,
+html[data-theme="new"] .wiring-overlay .e2-filament-loading {
+    animation: e2-wire-draw 4.8s ease-in-out both;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-unloading,
+html[data-theme="new"] .wiring-overlay .e2-filament-unloading {
+    animation: e2-wire-retract 4.8s ease-in-out both;
+}
+
+/* Hareketli uç, çizilme hızıyla uyumlu. */
+html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+    stroke-dasharray: 5 95;
+    opacity: .9;
+    filter: drop-shadow(0 0 3px rgba(255,255,255,.85));
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-loading {
+    animation: e2-wire-flow-forward 4.8s linear infinite;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-unloading {
+    animation: e2-wire-flow-reverse 4.8s linear infinite;
+}
+
+/* Hareket azaltma tercihi: borular ve bağlantılar sabit. */
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .wiring-overlay .e2-filament-outline,
+    html[data-theme="new"] .wiring-overlay .e2-wire-base {
+        animation: none !important;
+        stroke-dashoffset: 0 !important;
+    }
+
+    html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+        display: none;
+    }
+}
+
+
+/* =========================================================
+   ENHANCED_2_PTFE_LAYOUT_V2
+   Ayrı PTFE kanalları ve açık baskı kafası başlığı
+   ========================================================= */
+
+/* ACE altında 4 PTFE için yeterli bağlantı koridoru. */
+html[data-theme="new"] .ace-th-wrap .ace-grid {
+    margin-bottom: 106px !important;
+}
+
+/* Siyah ayırıcı bant kaldırıldı. */
+html[data-theme="new"] .ace-th-wrap .th-section-head {
+    margin: 0 0 8px !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+}
+
+/* Başlık metni korunuyor. */
+html[data-theme="new"]
+.ace-th-wrap .th-section-head > span:first-child {
+    padding: 5px 0 8px;
+}
+
+/* Tümünü Boşalt bağımsız düğme olarak kalır. */
+html[data-theme="new"]
+.ace-th-wrap .th-section-head .unload-all-btn {
+    height: 28px;
+    padding: 0 12px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--nt-danger-fg);
+}
+
+/* Borular artık başlık alanında gizlenmez.
+   SVG hiçbir tıklamayı engellemez. */
+html[data-theme="new"] .ace-th-wrap .wiring-overlay {
+    z-index: 2;
+    pointer-events: none;
+}
+
+html[data-theme="new"] .ace-th-wrap .th-section-head {
+    z-index: 3;
+}
+
+/* Beyaz PTFE gövde ve içindeki gerçek filament rengi korunur. */
+html[data-theme="new"]
+.ace-th-wrap .e2-ptfe-outer,
+html[data-theme="new"]
+.ace-th-wrap .e2-ptfe-inner {
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}

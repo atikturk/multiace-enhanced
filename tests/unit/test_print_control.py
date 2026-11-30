@@ -591,12 +591,22 @@ class TestState:
             "heater_bed": {"temperature": 59.9, "target": 60},
             "virtual_sdcard": {"progress": 0.4321},
             "display_status": {"message": "hi"},
-            "print_stats": {"state": "printing", "filename": "a.gcode"}}
+            "print_stats": {"state": "printing", "filename": "a.gcode", "print_duration": 3661.7}}
         j = client.get("/api/print-control").json()
+
+        # Enhanced 2.0: sıcaklık kontrol kartı telemetrisi
+        assert j.pop('temperatures') == [
+            {'object': 'heater_bed', 'label': 'Bed',
+             'kind': 'bed', 'temperature': 59.9,
+             'target': 60, 'power': None},
+            {'object': 'extruder', 'label': 'E0 Nozzle',
+             'kind': 'nozzle', 'temperature': 201.5,
+             'target': 210, 'power': None},
+        ]
         assert j == {"speed_factor": 125.0, "extrude_factor": 95.0, "fan": 50.0,
                      "z_offset": -0.123, "light": 75.0, "detection": None, "enclosure": None, "nozzle": {"temp": 201.5, "target": 210},
                      "bed": {"temp": 59.9, "target": 60}, "progress": 43.2,
-                     "message": "hi", "state": "printing", "filename": "a.gcode"}
+                     "message": "hi", "state": "printing", "filename": "a.gcode", "elapsed_s": 3661.7}
 
     def test_an_empty_status_gives_defaults(self, client, printer):
         printer.status = {}
