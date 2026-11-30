@@ -2319,7 +2319,7 @@ createApp({
         .filter(a => a.connected !== false)
         .sort((a, b) => Number(a.idx) - Number(b.idx));
 
-      if (square && state.mode === "multi" && connectedAces.length > 1) {
+      if (square && state.mode === "multi" && connectedAces.length >= 1) {
         const headRects = new Map();
 
         for (const th of state.toolheads || []) {
@@ -2387,7 +2387,11 @@ createApp({
         const count = candidates.length;
 
         candidates.forEach((p, i) => {
-          const laneY = top + 7 + available * (i + 1) / (count + 1);
+          // Single ACE: reverse the lane order to prevent crossings.
+          // Multi-ACE routing retains its existing ordering.
+          const laneRank = connectedAces.length === 1
+            ? count - i : i + 1;
+          const laneY = top + 7 + available * laneRank / (count + 1);
           const offset =
             (p.aceOrder - (connectedAces.length - 1) / 2) * 13;
           const entryX = p.x2 + offset;
