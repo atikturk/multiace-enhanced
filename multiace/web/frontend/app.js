@@ -2030,6 +2030,348 @@ createApp({
       wiringViewBox.value = `0 0 ${cb.width} ${cb.height}`;
       const lines = [];
       const square = uiTheme.value === "new";
+
+      // ENHANCED_2_ACE_SANDWICH_V2
+      // Ustteki ve alttaki ACE'ler farkli PTFE koridorlari kullanir.
+      const sandwichAces = (state.aces || [])
+        .filter(a => a.connected !== false)
+        .sort((a, b) => Number(a.idx) - Number(b.idx));
+
+      if (square && state.mode === "multi" && sandwichAces.length >= 3) {
+        const heads = new Map();
+
+        for (const th of state.toolheads || []) {
+          if (th.module_exist === false || th.manual || th.feeder)
+            continue;
+
+          const el = thEls[th.idx];
+          if (!el) continue;
+
+          const r = el.getBoundingClientRect();
+
+          heads.set(Number(th.idx), {
+            x: r.left + r.width / 2 - cb.left,
+            top: r.top - cb.top,
+            bottom: r.bottom - cb.top
+          });
+        }
+
+        const cards = new Map();
+
+        for (const ace of sandwichAces) {
+          const slot = (ace.slots || [])[0];
+          const el = slot && slotEls[`${ace.idx}_${slot.idx}`];
+          const card = el && el.closest(".ace-card");
+
+          if (!card) continue;
+
+          const r = card.getBoundingClientRect();
+
+          cards.set(Number(ace.idx), {
+            top: r.top - cb.top,
+            bottom: r.bottom - cb.top
+          });
+        }
+
+        const upperAces = sandwichAces.slice(0, 2);
+        const lowerAces = sandwichAces.slice(2);
+
+        const upperBottom = Math.max(
+          ...upperAces.map(a => cards.get(Number(a.idx))?.bottom ?? 0)
+        );
+
+        const lowerTop = Math.min(
+          ...lowerAces.map(a => cards.get(Number(a.idx))?.top ?? cb.height)
+        );
+
+        const headTop = Math.min(
+          ...[...heads.values()].map(r => r.top)
+        );
+
+        const headBottom = Math.max(
+          ...[...heads.values()].map(r => r.bottom)
+        );
+
+        const routes = [];
+
+        sandwichAces.forEach((ace, order) => {
+          const upper = order < 2;
+
+          for (const sl of ace.slots || []) {
+            const headIdx = Number(sl.idx);
+            const head = heads.get(headIdx);
+            const source = slotEls[`${ace.idx}_${sl.idx}`];
+
+            if (!head || !source) continue;
+
+            const sr = source.getBoundingClientRect();
+            const card = cards.get(Number(ace.idx));
+
+            if (!card) continue;
+
+            routes.push({
+              ace: Number(ace.idx),
+              slot: Number(sl.idx),
+              toolhead: headIdx,
+              order,
+              upper,
+              x1: sr.left + sr.width / 2 - cb.left,
+              y1: upper ? card.bottom : card.top,
+              x2: head.x,
+              y2: upper ? head.top : head.bottom,
+              joinY: upper ? head.top - 17 : head.bottom + 17
+            });
+          }
+        });
+
+        const tubes = [];
+        const filaments = [];
+        const junctions = [];
+        const routeMap = new Map();
+
+        for (const upper of [true, false]) {
+          const sideRoutes = routes
+            .filter(p => p.upper === upper)
+            .sort((a, b) =>
+              a.toolhead - b.toolhead || a.order - b.order);
+
+          const bandStart = upper
+            ? upperBottom + 8
+            : headBottom + 28;
+
+          const bandEnd = upper
+            ? headTop - 28
+            : lowerTop - 8;
+
+          const space = Math.max(20, bandEnd - bandStart);
+
+          sideRoutes.forEach((p, i) => {
+            const laneY =
+              bandStart + space * (i + 1) / (sideRoutes.length + 1);
+
+            const sideOrder = upper ? p.order : p.order - 2;
+            const sideCount = upper ? 2 : lowerAces.length;
+            const offset = (sideOrder - (sideCount - 1) / 2) * 14;
+            const entryX = p.x2 + offset;
+            const approachY = p.joinY + (upper ? -7 : 7);
+
+            const d = `M${p.x1},${p.y1} V${laneY} ` +
+                      `H${entryX} V${approachY} ` +
+                      `L${p.x2},${p.joinY}`;
+
+            const branch = {
+              ...p, kind: "tube", trunk: false, d
+            };
+
+            tubes.push(branch);
+            routeMap.set(
+              `${p.ace}_${p.slot}_${p.toolhead}`, branch
+            );
+          });
+
+          for (const [idx, head] of heads) {
+            if (!sideRoutes.some(p => p.toolhead === idx))
+              continue;
+
+            const y = upper ? head.top - 17 : head.bottom + 17;
+            const targetY = upper ? head.top : head.bottom;
+
+            tubes.push({
+              kind: "tube",
+              ace: upper ? "upper" : "lower",
+              slot: idx,
+              toolhead: idx,
+              trunk: true,
+              d: `M${head.x},${y} V${targetY}`
+            });
+
+            junctions.push({
+              kind: "junction",
+              toolhead: `${upper ? "up" : "down"}-${idx}`,
+              x: head.x,
+              y
+            });
+          }
+        }
+
+        // Renkli hareket sadece gercek yuklu kaynakta.
+        for (const w of state.wiring || []) {
+          const branch = routeMap.get(
+            `${w.ace}_${w.slot}_${w.toolhead}`
+          );
+
+          if (!branch) continue;
+
+          filaments.push({
+            kind: "filament",
+            ace: w.ace,
+            slot: w.slot,
+            toolhead: w.toolhead,
+            color: w.color || "#888",
+            width: 2,
+            d: `${branch.d} V${branch.y2}`
+          });
+        }
+
+        wiringPaths.value = [
+          ...tubes,
+          ...filaments,
+          ...junctions
+        ];
+
+        return;
+      }
+
+
+
+      // ENHANCED_2_MULTIACE_PTFE_V1
+      // Multi mod: fiziksel PTFE hatları ile yüklü filamentleri ayır.
+      // Tek ACE ve Head modunda önceki hesaplama korunur.
+      const connectedAces = (state.aces || [])
+        .filter(a => a.connected !== false)
+        .sort((a, b) => Number(a.idx) - Number(b.idx));
+
+      if (square && state.mode === "multi" && connectedAces.length > 1) {
+        const headRects = new Map();
+
+        for (const th of state.toolheads || []) {
+          if (th.module_exist === false || th.manual || th.feeder)
+            continue;
+
+          const el = thEls[th.idx];
+          if (!el) continue;
+
+          const r = el.getBoundingClientRect();
+          headRects.set(Number(th.idx), {
+            x: r.left + r.width / 2 - cb.left,
+            y: r.top - cb.top
+          });
+        }
+
+        const gridEl = c.querySelector(".ace-grid");
+        const headerEl = c.querySelector(".th-section-head");
+
+        const top = gridEl
+          ? gridEl.getBoundingClientRect().bottom - cb.top : 0;
+
+        const bottom = headerEl
+          ? headerEl.getBoundingClientRect().top - cb.top
+          : Math.min(...[...headRects.values()].map(r => r.y)) - 25;
+
+        const candidates = [];
+
+        connectedAces.forEach((ace, aceOrder) => {
+          for (const sl of ace.slots || []) {
+            const headIdx = Number(sl.idx);
+            const head = headRects.get(headIdx);
+            const source = slotEls[`${ace.idx}_${sl.idx}`];
+
+            if (!head || !source) continue;
+
+            const sr = source.getBoundingClientRect();
+            const card = source.closest(".ace-card");
+
+            candidates.push({
+              ace: Number(ace.idx),
+              slot: Number(sl.idx),
+              toolhead: headIdx,
+              aceOrder,
+              x1: sr.left + sr.width / 2 - cb.left,
+              y1: card
+                ? card.getBoundingClientRect().bottom - cb.top
+                : sr.bottom - cb.top,
+              x2: head.x,
+              y2: head.y
+            });
+          }
+        });
+
+        // Her fiziksel kaynak ayrı bir yatay PTFE kanalına sahip.
+        candidates.sort((a, b) =>
+          a.toolhead - b.toolhead || a.aceOrder - b.aceOrder);
+
+        const staticRoutes = [];
+        const activeRoutes = [];
+        const junctions = [];
+        const branchMap = new Map();
+
+        const available = Math.max(45, bottom - top - 16);
+        const count = candidates.length;
+
+        candidates.forEach((p, i) => {
+          const laneY = top + 7 + available * (i + 1) / (count + 1);
+          const offset =
+            (p.aceOrder - (connectedAces.length - 1) / 2) * 13;
+          const entryX = p.x2 + offset;
+          const joinY = p.y2 - 17;
+
+          // Her ACE girişi birleşme noktasına ayrı açıyla ulaşır.
+          const d = `M${p.x1},${p.y1} V${laneY} H${entryX} ` +
+                    `V${joinY - 7} L${p.x2},${joinY}`;
+
+          const branch = {
+            ...p, kind: "tube", d, width: 2,
+            joinY, trunk: false
+          };
+
+          staticRoutes.push(branch);
+          branchMap.set(
+            `${p.ace}_${p.slot}_${p.toolhead}`, branch
+          );
+        });
+
+        // Birleşimden baskı kafasına yalnızca tek ortak PTFE borusu.
+        for (const [headIdx, head] of headRects) {
+          if (!candidates.some(p => p.toolhead === headIdx))
+            continue;
+
+          const joinY = head.y - 17;
+
+          staticRoutes.push({
+            kind: "tube",
+            ace: "shared",
+            slot: headIdx,
+            toolhead: headIdx,
+            trunk: true,
+            d: `M${head.x},${joinY} V${head.y}`
+          });
+
+          junctions.push({
+            kind: "junction",
+            toolhead: headIdx,
+            x: head.x,
+            y: joinY
+          });
+        }
+
+        // Renkli filament sadece backend'in bildirdiği gerçek
+        // yüklü ACE/slot/head bağlantısı üzerinden geçer.
+        for (const w of state.wiring || []) {
+          const branch = branchMap.get(
+            `${w.ace}_${w.slot}_${w.toolhead}`
+          );
+
+          if (!branch) continue;
+
+          activeRoutes.push({
+            kind: "filament",
+            ace: w.ace,
+            slot: w.slot,
+            toolhead: w.toolhead,
+            color: w.color || "#888",
+            width: 2,
+            d: `${branch.d} V${branch.y2}`
+          });
+        }
+
+        wiringPaths.value = [
+          ...staticRoutes,
+          ...activeRoutes,
+          ...junctions
+        ];
+        return;
+      }
+
       for (const w of state.wiring) {
         const sEl = slotEls[`${w.ace}_${w.slot}`];
         const tEl = thEls[w.toolhead];
