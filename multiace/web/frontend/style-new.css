@@ -2651,3 +2651,64 @@ html[data-theme="new"]
 .e2-ace-sandwich > .th-section-head .th-section-actions {
     margin-left: 65px !important;
 }
+
+
+/* ENHANCED_2_UNLOAD_STATUS_BAR_V3 */
+
+/* Durum çubuğunun boş dördüncü hücresi. */
+html[data-theme="new"] .status-row .e2-status-action-cell {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+    padding: 8px 14px;
+    border-right: 0;
+}
+
+/* Yükleme/boşaltma işlem grubu. */
+html[data-theme="new"]
+.status-row .e2-status-operations {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin: 0 !important;
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations .unload-all-btn {
+    min-height: 32px;
+    padding: 6px 12px;
+    border: 1px solid var(--nt-danger-fg);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--nt-danger-fg);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations .unload-all-btn:hover:not(:disabled) {
+    background: var(--nt-danger);
+    color: var(--nt-on-color);
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations .cancel-unload-btn {
+    min-height: 32px;
+    padding: 5px 9px;
+    margin: 0;
+    border: 1px solid var(--nt-danger-fg);
+    border-radius: 4px;
+    background: var(--nt-danger);
+    color: var(--nt-on-color);
+    cursor: pointer;
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations button:disabled {
+    opacity: .35;
+    cursor: not-allowed;
+}

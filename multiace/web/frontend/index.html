@@ -386,6 +386,18 @@
         </span>
         <span class="pill">{{ t('ui.dashboard.active_pill') }}: <strong>MMU {{ dispIdx(state.active_device) }}</strong></span>
         <span class="pill">{{ t('ui.dashboard.mode_pill') }}: <strong>{{ enhancedStateLabel(state.mode, 'mode') }}</strong></span>
+        <!-- ENHANCED_2_UNLOAD_STATUS_BAR_V3 -->
+        <span v-if="uiTheme === 'new'" class="e2-status-action-cell">
+<span class="th-section-actions e2-status-operations">
+            <button class="unload-all-btn" @click="unloadAll()"
+                    :disabled="isPrinting" :title="isPrinting ? t('ui.dashboard.blocked_printing') : ''">{{ t('ui.dashboard.unload_all') }}</button>
+            <button class="cancel-unload-btn" @click="cancelUnloadAll()"
+                    :style="{visibility: anyUnloading ? 'visible' : 'hidden'}"
+                    :aria-hidden="!anyUnloading"
+                    :tabindex="anyUnloading ? 0 : -1"
+                    :title="t('ui.dashboard.cancel_unload_all')">✕</button>
+          </span>
+        </span>
       </div>
       <div ref="wiringContainerEl" class="ace-th-wrap"
            :class="{'e2-ace-sandwich': uiTheme === 'new'
@@ -734,7 +746,7 @@
                right edge into the middle the moment the cancel appeared. And
                the cancel is always rendered, only hidden - v-if would resize
                the box and shift the neighbour again. -->
-          <span class="th-section-actions">
+          <span v-if="uiTheme !== 'new'" class="th-section-actions">
             <button class="unload-all-btn" @click="unloadAll()"
                     :disabled="isPrinting" :title="isPrinting ? t('ui.dashboard.blocked_printing') : ''">{{ t('ui.dashboard.unload_all') }}</button>
             <button class="cancel-unload-btn" @click="cancelUnloadAll()"
