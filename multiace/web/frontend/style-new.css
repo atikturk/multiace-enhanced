@@ -3151,6 +3151,71 @@ html[data-theme="new"] .ed-status-ready {color:var(--nt-ok)}
 html[data-theme="new"] .ed-status-offline,
 html[data-theme="new"] .ed-status-error {color:var(--nt-err-fg)}
 html[data-theme="new"] .ed-status-demo {color:var(--accent)}
+
+/* ENHANCED_2_CONNECTION_RECOVERY_UI_V1 */
+html[data-theme="new"] .ed-ace-section {
+  margin:0 0 16px;
+  padding:17px;
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:9px;
+}
+html[data-theme="new"] .ed-ace-heading h3 {
+  margin:0;
+  font-size:16px;
+}
+html[data-theme="new"] .ed-ace-heading p {
+  margin:5px 0 13px;
+}
+html[data-theme="new"] .ed-ace-grid {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px;
+}
+html[data-theme="new"] .ed-ace-card {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:10px;
+  padding:14px;
+  min-width:0;
+  border:1px solid var(--border);
+  border-radius:8px;
+  background:var(--nt-bg2);
+}
+html[data-theme="new"] .ed-ace-name {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  font-size:12px;
+}
+html[data-theme="new"] .ed-ace-name span,
+html[data-theme="new"] .ed-ace-protocol {
+  color:var(--muted);
+  font-size:11px;
+}
+html[data-theme="new"] .ed-ace-error {
+  margin:0;
+  width:100%;
+  color:var(--nt-err-fg);
+  font-size:11px;
+  overflow-wrap:anywhere;
+}
+html[data-theme="new"] .ed-status-held {
+  color:var(--nt-warn-fg);
+}
+@media(max-width:750px) {
+  html[data-theme="new"] .ed-ace-grid {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media(max-width:420px) {
+  html[data-theme="new"] .ed-ace-grid {
+    grid-template-columns:1fr;
+  }
+}
+
 html[data-theme="new"] .ed-log-card {
   padding:17px; background:var(--card);
   border:1px solid var(--border); border-radius:9px;

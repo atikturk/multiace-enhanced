@@ -11072,6 +11072,7 @@ createApp({
     const diag = reactive({
       busy:false, logsBusy:false, error:"", logsError:"",
       mock:false, services:[], sources:[],
+      aces:[], acesAvailable:false,
       source:"web", level:"all", query:"", total:0, lines:[]
     });
 
@@ -11126,6 +11127,8 @@ createApp({
           throw new Error(body.detail || `HTTP ${res.status}`);
         diag.mock = body.mock === true;
         diag.services = Array.isArray(body.services) ? body.services : [];
+        diag.aces = Array.isArray(body.aces) ? body.aces : [];
+        diag.acesAvailable = body.aces_available === true;
         diag.sources = Array.isArray(body.sources) ? body.sources : [];
         if (!diag.sources.some(s => s.id === diag.source))
           diag.source = diag.sources[0]?.id || "web";

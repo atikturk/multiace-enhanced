@@ -1226,6 +1226,47 @@ def _diag_mock_data() -> dict:
     }
 
 
+def _diag_ace_snapshot(items: Any, demo: bool = False) -> list[dict]:
+    """Read-only ACE connection summary. Never infer reconnecting."""
+    if not isinstance(items, list):
+        return []
+
+    result = []
+    for pos, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        try:
+            idx = int(item.get("idx", item.get("index", pos)))
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= idx < 32:
+            continue
+
+        connected = item.get("connected")
+        if demo:
+            state = "demo"
+        elif item.get("fw_hold") is True:
+            state = "held"
+        elif connected is True:
+            state = "online"
+        elif connected is False:
+            state = "offline"
+        else:
+            state = "unknown"
+
+        result.append({
+            "idx": idx,
+            "state": state,
+            "model": str(item.get("model") or "")[:80],
+            "protocol": str(item.get("protocol") or "")[:40],
+            "connect_error": (
+                "" if demo
+                else str(item.get("connect_error") or "").strip()[:200]
+            ),
+        })
+    return result
+
+
 @app.get("/api/enhanced/diagnostics")
 async def enhanced_diagnostics(request: Request) -> dict:
     if MOCK_MODE:
@@ -1233,6 +1274,11 @@ async def enhanced_diagnostics(request: Request) -> dict:
         return {
             "mock": True,
             "services": mock["services"],
+            "aces": _diag_ace_snapshot(
+                (_mock_load(MOCK_STATE_FILE, {}) or {}).get("aces"),
+                demo=True,
+            ),
+            "aces_available": True,
             "sources": [
                 {"id": key, "name": filename, "available": True}
                 for key, filename in _DIAG_LOG_FILES.items()
@@ -1240,6 +1286,8 @@ async def enhanced_diagnostics(request: Request) -> dict:
         }
 
     services = [{"id": "web", "state": "online"}]
+    aces = []
+    aces_available = False
 
     try:
         result = await _mr_get("/server/info")
@@ -1249,6 +1297,18 @@ async def enhanced_diagnostics(request: Request) -> dict:
             "id": "klipper",
             "state": str(info.get("klippy_state") or "unknown"),
         })
+        # Query ACE state only when Klipper is ready. This is a
+        # read-only query and respects the existing homing I/O gate.
+        if info.get("klippy_state") == "ready":
+            try:
+                raw = await _query_state_gated()
+                ace_state = raw.get("ace") if isinstance(raw, dict) else None
+                if isinstance(ace_state, dict):
+                    aces = _diag_ace_snapshot(ace_state.get("aces"))
+                    aces_available = True
+            except Exception:
+                # Unavailable is different from "zero ACEs configured".
+                pass
     except Exception:
         services.extend([
             {"id": "moonraker", "state": "offline"},
@@ -1293,6 +1353,8 @@ async def enhanced_diagnostics(request: Request) -> dict:
     return {
         "mock": False,
         "services": services,
+        "aces": aces,
+        "aces_available": aces_available,
         "sources": sources,
     }
 
@@ -8095,8 +8157,14 @@ async def ws(websocket: WebSocket) -> None:
                 # progress (0003 gate). The dashboard just pauses updates
                 # for the brief homing window; it resumes on the next tick.
                 try:
-                    status = await _query_state()
-                    payload = _parse_state(status)
+                    # Demo websocket follows the same fixture as /api/state.
+                    # Never contact Moonraker from a mock-mode process.
+                    if MOCK_MODE:
+                        payload = dict(_mock_load(MOCK_STATE_FILE, {}) or {})
+                        payload["mock"] = True
+                    else:
+                        status = await _query_state()
+                        payload = _parse_state(status)
                     payload["type"] = "state"
                     payload["ts"] = now
                     await websocket.send_json(payload)

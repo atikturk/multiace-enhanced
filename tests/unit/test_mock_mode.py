@@ -129,3 +129,27 @@ class TestDebugEndpointsAreGated:
     def test_query_param_cannot_enable_mock(self, live_client):
         for path in ("/api/state?mock=1", "/api/version?mock=1"):
             assert live_client.get(path).json().get("mock") is not True
+
+
+def test_websocket_uses_demo_fixture_without_printer(
+        monkeypatch, tmp_path):
+    """The live UI socket must not contact Moonraker in demo mode."""
+    from fastapi.testclient import TestClient
+
+    main = _load_main(monkeypatch, tmp_path, mock=True)
+
+    async def forbidden():
+        raise AssertionError(
+            "Demo websocket attempted a real printer query"
+        )
+
+    monkeypatch.setattr(main, "_query_state", forbidden)
+
+    with TestClient(main.app) as client:
+        with client.websocket_connect("/ws") as websocket:
+            message = websocket.receive_json()
+
+    assert message["type"] == "state"
+    assert message["mock"] is True
+    assert message["mode"] == "multi"
+    assert len(message["aces"]) == message["device_count"]

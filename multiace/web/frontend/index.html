@@ -3783,6 +3783,50 @@ reboot</pre>
         </article>
       </div>
 
+
+      <!-- ENHANCED_2_CONNECTION_RECOVERY_UI_V1 -->
+      <section class="ed-ace-section">
+        <div class="ed-ace-heading">
+          <h3>{{ t('ui.diagnostics.aces_title') }}</h3>
+          <p class="muted small">{{ t('ui.diagnostics.aces_hint') }}</p>
+        </div>
+
+        <p v-if="!diag.acesAvailable" class="muted small">
+          {{ t('ui.diagnostics.aces_unavailable') }}
+        </p>
+        <p v-else-if="!diag.aces.length" class="muted small">
+          {{ t('ui.diagnostics.aces_empty') }}
+        </p>
+
+        <div v-else class="ed-ace-grid">
+          <article v-for="ace in diag.aces"
+                   :key="'diag-ace-'+ace.idx"
+                   class="ed-ace-card">
+            <div class="ed-ace-name">
+              <strong>ACE {{ Number(ace.idx) + 1 }}</strong>
+              <span v-if="ace.model">{{ ace.model }}</span>
+            </div>
+
+            <span class="ed-status"
+                  :class="'ed-status-' + ace.state">
+              <i class="ed-dot"></i>
+              {{ diagStateName(ace.state) }}
+            </span>
+
+            <span v-if="ace.protocol" class="ed-ace-protocol">
+              {{ ace.protocol }}
+            </span>
+
+            <p v-if="ace.connect_error && !diag.mock &&
+                     ace.state !== 'online'"
+               class="ed-ace-error">
+              {{ t('ui.diagnostics.aces_error') }}:
+              {{ ace.connect_error }}
+            </p>
+          </article>
+        </div>
+      </section>
+
       <div class="ed-log-card">
         <div class="ed-log-heading">
           <div>

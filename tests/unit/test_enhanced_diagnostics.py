@@ -132,3 +132,89 @@ def test_diagnostics_rejects_log_symlink_escape(monkeypatch, tmp_path):
         )
         assert result.status_code == 403
         assert b"SECRET OUTSIDE LOG" not in result.content
+
+
+def test_ace_connection_snapshot_classification(monkeypatch, tmp_path):
+    main = _load_main(monkeypatch, tmp_path, mock=True)
+    sample = [
+        {"idx": 0, "connected": True, "model": "ACE Pro"},
+        {"idx": 1, "connected": False,
+         "connect_error": "USB disconnected"},
+        {"idx": 2, "connected": False, "fw_hold": True},
+        {"idx": 3},
+    ]
+
+    result = main._diag_ace_snapshot(sample)
+    assert [a["state"] for a in result] == [
+        "online", "offline", "held", "unknown"
+    ]
+    assert result[1]["connect_error"] == "USB disconnected"
+    assert main._diag_ace_snapshot(sample, demo=True)[1]["state"] == "demo"
+    assert main._diag_ace_snapshot(None) == []
+
+
+def test_live_diagnostics_reports_ace_connections(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    main = _load_main(monkeypatch, tmp_path, mock=False)
+    calls = []
+
+    async def fake_mr(path, *args, **kwargs):
+        assert path == "/server/info"
+        return {"result": {"klippy_state": "ready"}}
+
+    async def fake_state():
+        calls.append("read")
+        return {"ace": {"aces": [
+            {"idx": 0, "connected": True, "model": "ACE Pro"},
+            {"idx": 1, "connected": False,
+             "connect_error": "No USB device"},
+        ]}}
+
+    async def fake_spoolman():
+        return {"ok": False, "reason": "no_url"}
+
+    monkeypatch.setattr(main, "_mr_get", fake_mr)
+    monkeypatch.setattr(main, "_query_state_gated", fake_state)
+    monkeypatch.setattr(main, "spoolman_ping", fake_spoolman)
+    monkeypatch.setattr(main, "MULTIACE_PRINTER_DATA", str(tmp_path))
+
+    with TestClient(main.app) as client:
+        response = client.get("/api/enhanced/diagnostics")
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["aces_available"] is True
+    assert [item["state"] for item in data["aces"]] == [
+        "online", "offline"
+    ]
+    assert data["aces"][1]["connect_error"] == "No USB device"
+    assert calls == ["read"]
+
+
+def test_diagnostics_does_not_query_ace_if_klipper_unready(
+        monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    main = _load_main(monkeypatch, tmp_path, mock=False)
+
+    async def fake_mr(path, *args, **kwargs):
+        return {"result": {"klippy_state": "startup"}}
+
+    async def forbidden():
+        raise AssertionError("ACE state queried while Klipper unavailable")
+
+    async def fake_spoolman():
+        return {"ok": False, "reason": "no_url"}
+
+    monkeypatch.setattr(main, "_mr_get", fake_mr)
+    monkeypatch.setattr(main, "_query_state_gated", forbidden)
+    monkeypatch.setattr(main, "spoolman_ping", fake_spoolman)
+    monkeypatch.setattr(main, "MULTIACE_PRINTER_DATA", str(tmp_path))
+
+    with TestClient(main.app) as client:
+        response = client.get("/api/enhanced/diagnostics")
+
+    assert response.status_code == 200
+    assert response.json()["aces"] == []
+    assert response.json()["aces_available"] is False
