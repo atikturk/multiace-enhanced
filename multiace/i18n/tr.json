@@ -1,5 +1,37 @@
 {
   "ui": {
+    "diagnostics": {
+      "title": "Tanılama ve Günlükler",
+      "subtitle": "Servis durumları ve merkezi günlük inceleme",
+      "logs_title": "Sistem Günlükleri",
+      "logs_hint": "Günlükler salt okunur görüntülenir.",
+      "source": "Günlük Kaynağı",
+      "level": "Seviye",
+      "search": "Metin Ara",
+      "search_hint": "Günlüklerde ara...",
+      "filter": "Filtrele",
+      "download": "Günlüğü İndir",
+      "matches": "eşleşen satır",
+      "loading": "Yükleniyor...",
+      "no_logs": "Gösterilecek günlük bulunamadı.",
+      "level_all": "Tümü",
+      "level_info": "Bilgi",
+      "level_warning": "Uyarı",
+      "level_error": "Hata",
+      "service_web": "Enhanced Web",
+      "service_moonraker": "Moonraker",
+      "service_klipper": "Klipper",
+      "service_spoolman": "Spoolman",
+      "status_online": "Çalışıyor",
+      "status_offline": "Çevrimdışı",
+      "status_demo": "Demo",
+      "status_unknown": "Bilinmiyor",
+      "status_not_configured": "Yapılandırılmadı",
+      "status_ready": "Hazır",
+      "status_error": "Hata",
+      "status_shutdown": "Kapalı",
+      "status_startup": "Başlatılıyor"
+    },
     "enhanced_motion": {
       "title": "Hareket Kontrolü",
       "home_all": "Tümünü Home Yap",
@@ -96,6 +128,7 @@
       "other": "Diğer Makrolar"
     },
     "tabs": {
+      "diagnostics": "Tanılama ve Günlükler",
       "enhanced_macros": "Makrolar",
       "dashboard": "Panel",
       "dry": "Kurutma",

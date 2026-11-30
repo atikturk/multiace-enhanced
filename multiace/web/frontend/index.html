@@ -3751,6 +3751,117 @@ reboot</pre>
         <pre v-if="updateState.log" class="update-log">{{ updateState.log }}</pre>
       </div>
     </section>
+
+    <!-- ENHANCED_2_DIAGNOSTICS_UI_V1 -->
+    <section v-show="tab==='diagnostics'" class="ed-tab">
+      <header class="ed-header">
+        <div>
+          <span class="ed-eyebrow">MULTIACE ENHANCED 2.0</span>
+          <h2>{{ t('ui.diagnostics.title') }}</h2>
+          <p class="muted small">{{ t('ui.diagnostics.subtitle') }}</p>
+        </div>
+        <div class="ed-actions">
+          <span v-if="diag.mock" class="ed-demo">DEMO</span>
+          <button type="button" :disabled="diag.busy"
+                  @click="loadDiagnostics">
+            {{ t('ui.common.reload') }}
+          </button>
+        </div>
+      </header>
+
+      <p v-if="diag.error" class="error">{{ diag.error }}</p>
+
+      <div class="ed-services">
+        <article v-for="service in diag.services"
+                 :key="service.id" class="ed-service">
+          <strong>{{ diagServiceName(service.id) }}</strong>
+          <span class="ed-status"
+                :class="'ed-status-' + service.state">
+            <i class="ed-dot"></i>
+            {{ diagStateName(service.state) }}
+          </span>
+        </article>
+      </div>
+
+      <div class="ed-log-card">
+        <div class="ed-log-heading">
+          <div>
+            <h3>{{ t('ui.diagnostics.logs_title') }}</h3>
+            <p class="muted small">
+              {{ t('ui.diagnostics.logs_hint') }}
+            </p>
+          </div>
+          <a v-if="diagCanDownload" class="ed-download"
+             :href="diagDownloadUrl" download>
+            {{ t('ui.diagnostics.download') }}
+          </a>
+        </div>
+
+        <div class="ed-toolbar">
+          <label>
+            {{ t('ui.diagnostics.source') }}
+            <select v-model="diag.source" @change="loadDiagLogs">
+              <option v-for="item in diag.sources"
+                      :key="item.id" :value="item.id">
+                {{ diagServiceName(item.id) }}
+                {{ item.available ? '' : ' —' }}
+              </option>
+            </select>
+          </label>
+
+          <label>
+            {{ t('ui.diagnostics.level') }}
+            <select v-model="diag.level" @change="loadDiagLogs">
+              <option v-for="level in diagLevels"
+                      :key="level" :value="level">
+                {{ t('ui.diagnostics.level_' + level) }}
+              </option>
+            </select>
+          </label>
+
+          <label class="ed-search">
+            {{ t('ui.diagnostics.search') }}
+            <input v-model="diag.query" type="search"
+                   maxlength="120"
+                   :placeholder="t('ui.diagnostics.search_hint')"
+                   @keyup.enter="loadDiagLogs">
+          </label>
+
+          <button type="button" :disabled="diag.logsBusy"
+                  @click="loadDiagLogs">
+            {{ t('ui.diagnostics.filter') }}
+          </button>
+        </div>
+
+        <p v-if="diag.logsError" class="error">
+          {{ diag.logsError }}
+        </p>
+
+        <p class="ed-count">
+          {{ diag.total }} {{ t('ui.diagnostics.matches') }}
+          <span v-if="diag.logsBusy">
+            · {{ t('ui.diagnostics.loading') }}
+          </span>
+        </p>
+
+        <div class="ed-log-lines" role="log" aria-live="off">
+          <div v-for="(line, i) in diag.lines"
+               :key="diag.source+'-'+i"
+               class="ed-log-line"
+               :class="'ed-level-'+line.level">
+            <span class="ed-log-level">{{ line.level }}</span>
+            <span class="ed-log-text">{{ line.text }}</span>
+          </div>
+          <p v-if="!diag.logsBusy &&
+                   !diag.lines.length &&
+                   !diag.logsError"
+             class="muted small">
+            {{ t('ui.diagnostics.no_logs') }}
+          </p>
+        </div>
+      </div>
+    </section>
+
     <section v-show="tab==='devices'" class="nt-config-tab nt-devices-tab">
       <div class="nt-devices">
         <h3>{{ t('ui.config.devices') }}</h3>

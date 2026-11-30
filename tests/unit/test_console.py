@@ -139,9 +139,48 @@ class TestEndpoint:
             c.get("/api/console-logs")
         assert [l["msg"] for l in j["lines"]] == ["G28"] and len(calls) == 1
 
-    def test_there_is_no_write_endpoint(self, main):
+    def test_write_endpoint_forwards_valid_command(self, main, monkeypatch):
+        calls = []
+
+        async def fake_post(path, body=None, timeout=None):
+            calls.append((path, body, timeout))
+            return {"result": "ok"}
+
+        monkeypatch.setattr(main, "_mr_post", fake_post)
+
         with self._client(main) as c:
-            assert c.post("/api/console", json={"script": "G28"}).status_code in (404, 405)
+            r = c.post("/api/console", json={"script": "G28"})
+
+        assert r.status_code == 200
+        assert r.json() == {"ok": True, "mock": False}
+        assert calls == [
+            ("/printer/gcode/script", {"script": "G28"}, 180.0)
+        ]
+
+    def test_write_endpoint_rejects_invalid_commands(self, main, monkeypatch):
+        async def forbidden(*args, **kwargs):
+            raise AssertionError("Invalid command was forwarded")
+
+        monkeypatch.setattr(main, "_mr_post", forbidden)
+
+        with self._client(main) as c:
+            for script in ("", "   ", "G28\\nM105", "G28\\rM105", "X" * 513):
+                r = c.post("/api/console", json={"script": script})
+                assert r.status_code == 400
+
+    def test_mock_write_never_contacts_printer(self, monkeypatch, tmp_path):
+        mock_main = _load_main(monkeypatch, tmp_path, mock=True)
+
+        async def forbidden(*args, **kwargs):
+            raise AssertionError("Demo contacted Moonraker")
+
+        monkeypatch.setattr(mock_main, "_mr_post", forbidden)
+
+        with self._client(mock_main) as c:
+            for url in ("/api/console", "/api/console?mock=0"):
+                r = c.post(url, json={"script": "G28"})
+                assert r.status_code == 200
+                assert r.json() == {"ok": True, "mock": True}
 
 
 class TestMockMode:

@@ -1152,6 +1152,230 @@ def _mock_enabled(request: Request | None = None) -> bool:
             return q.strip().lower() in ("1", "true", "yes", "on")
     return MOCK_MODE
 
+
+# ENHANCED_2_DIAGNOSTICS_API_V1
+# Read-only diagnostics. No restart, shell execution or printer commands.
+
+_DIAG_LOG_FILES = {
+    "web": "multiace_web.log",
+    "klipper": "klippy.log",
+    "moonraker": "moonraker.log",
+    "spoolman": "spoolman.log",
+}
+_DIAG_TAIL_LIMIT = 256 * 1024
+_DIAG_DOWNLOAD_LIMIT = 5 * 1024 * 1024
+
+
+def _diag_path(source: str) -> Path:
+    if source not in _DIAG_LOG_FILES:
+        raise HTTPException(400, "unknown diagnostic source")
+
+    root = (Path(MULTIACE_PRINTER_DATA) / "logs").resolve()
+    path = root / _DIAG_LOG_FILES[source]
+
+    # Reject symlinks escaping the approved printer log directory.
+    if path.resolve().parent != root:
+        raise HTTPException(403, "log path outside approved directory")
+
+    return path
+
+
+def _diag_tail(path: Path, limit: int) -> bytes:
+    with path.open("rb") as handle:
+        handle.seek(0, 2)
+        size = handle.tell()
+        handle.seek(max(0, size - limit))
+        return handle.read(limit)
+
+
+def _diag_level(line: str) -> str:
+    lower = line.lower()
+    if any(word in lower for word in (
+        "error", "exception", "traceback", "critical", "fatal"
+    )):
+        return "error"
+    if "warning" in lower or "warn" in lower:
+        return "warning"
+    return "info"
+
+
+def _diag_mock_data() -> dict:
+    return {
+        "services": [
+            {"id": name, "state": "demo"}
+            for name in ("web", "moonraker", "klipper", "spoolman")
+        ],
+        "logs": {
+            "web": [
+                "INFO Enhanced 2.0 demo backend started",
+                "INFO Diagnostics API ready",
+                "WARNING Example connection retry",
+                "ERROR Example diagnostic event",
+            ],
+            "klipper": [
+                "INFO Klipper demo initialized",
+                "INFO Toolhead standby",
+            ],
+            "moonraker": [
+                "INFO Moonraker demo connected",
+            ],
+            "spoolman": [
+                "INFO Spoolman demo healthy",
+            ],
+        },
+    }
+
+
+@app.get("/api/enhanced/diagnostics")
+async def enhanced_diagnostics(request: Request) -> dict:
+    if MOCK_MODE:
+        mock = _diag_mock_data()
+        return {
+            "mock": True,
+            "services": mock["services"],
+            "sources": [
+                {"id": key, "name": filename, "available": True}
+                for key, filename in _DIAG_LOG_FILES.items()
+            ],
+        }
+
+    services = [{"id": "web", "state": "online"}]
+
+    try:
+        result = await _mr_get("/server/info")
+        info = result.get("result") or {}
+        services.append({"id": "moonraker", "state": "online"})
+        services.append({
+            "id": "klipper",
+            "state": str(info.get("klippy_state") or "unknown"),
+        })
+    except Exception:
+        services.extend([
+            {"id": "moonraker", "state": "offline"},
+            {"id": "klipper", "state": "unknown"},
+        ])
+
+    # Reuse the existing read-only Spoolman connection probe.
+    # The mock-mode branch returns before reaching this code.
+    try:
+        ping = await spoolman_ping()
+        if ping.get("ok"):
+            spoolman_state = "online"
+        elif ping.get("reason") == "no_url":
+            spoolman_state = "not_configured"
+        else:
+            spoolman_state = "offline"
+    except Exception:
+        spoolman_state = "unknown"
+
+    services.append({
+        "id": "spoolman",
+        "state": spoolman_state,
+    })
+
+    sources = []
+    for key, filename in _DIAG_LOG_FILES.items():
+        try:
+            path = _diag_path(key)
+            stat = path.stat()
+            sources.append({
+                "id": key,
+                "name": filename,
+                "available": path.is_file(),
+                "size": stat.st_size,
+                "updated": stat.st_mtime,
+            })
+        except (OSError, HTTPException):
+            sources.append({
+                "id": key, "name": filename, "available": False
+            })
+
+    return {
+        "mock": False,
+        "services": services,
+        "sources": sources,
+    }
+
+
+@app.get("/api/enhanced/diagnostics/logs")
+async def enhanced_diagnostic_logs(
+    request: Request,
+    source: str = "web",
+    level: str = "all",
+    query: str = "",
+    limit: int = 200,
+) -> dict:
+    if source not in _DIAG_LOG_FILES:
+        raise HTTPException(400, "unknown diagnostic source")
+    if level not in ("all", "info", "warning", "error"):
+        raise HTTPException(400, "invalid log level")
+    if len(query) > 120:
+        raise HTTPException(400, "search too long")
+
+    limit = max(1, min(limit, 500))
+
+    if MOCK_MODE:
+        raw = _diag_mock_data()["logs"][source]
+    else:
+        path = _diag_path(source)
+        if not path.is_file():
+            raise HTTPException(404, "log unavailable")
+
+        data = _diag_tail(path, _DIAG_TAIL_LIMIT)
+        raw = data.decode("utf-8", errors="replace").splitlines()
+
+        if path.stat().st_size > _DIAG_TAIL_LIMIT and raw:
+            raw = raw[1:]
+
+    needle = query.casefold().strip()
+    lines = []
+
+    for line in raw:
+        kind = _diag_level(line)
+        if level != "all" and kind != level:
+            continue
+        if needle and needle not in line.casefold():
+            continue
+        lines.append({"text": line, "level": kind})
+
+    return {
+        "mock": MOCK_MODE,
+        "source": source,
+        "level": level,
+        "query": query,
+        "total": len(lines),
+        "lines": lines[-limit:],
+    }
+
+
+@app.get("/api/enhanced/diagnostics/download")
+async def enhanced_diagnostic_download(
+    request: Request, source: str = "web"
+):
+    if source not in _DIAG_LOG_FILES:
+        raise HTTPException(400, "unknown diagnostic source")
+
+    if MOCK_MODE:
+        content = "\\n".join(
+            _diag_mock_data()["logs"][source]
+        ).encode("utf-8")
+    else:
+        path = _diag_path(source)
+        if not path.is_file():
+            raise HTTPException(404, "log unavailable")
+        content = _diag_tail(path, _DIAG_DOWNLOAD_LIMIT)
+
+    filename = _DIAG_LOG_FILES[source]
+    return Response(
+        content=content,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @app.get("/api/health")
 async def health() -> dict:
     return {"status": "ok", "version": VERSION, "ts": time.time(),
@@ -2675,7 +2899,9 @@ async def console_send(request: Request, req: _ConsoleCommandPayload) -> dict:
     if not script or len(script) > 512 or "\\n" in script or "\\r" in script:
         raise HTTPException(400, "Invalid console command")
 
-    if _mock_enabled(request):
+    # A process running in demo mode must never send real G-code,
+    # even when a request explicitly contains ?mock=0.
+    if MOCK_MODE:
         return {"ok": True, "mock": True}
 
     try:

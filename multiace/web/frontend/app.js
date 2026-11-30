@@ -20,7 +20,7 @@ createApp({
     const CALIBRATION_TAB = true;
     // Orca profile section in Config (profile download + tool map).
     const ORCA_SECTION = true;
-    const _validTabs = new Set(["dashboard", "control", "enhanced_macros", "history", "queue", "favorites", "spools", "config", "devices"]);
+    const _validTabs = new Set(["dashboard", "control", "enhanced_macros", "history", "queue", "favorites", "spools", "config", "devices", "diagnostics"]);
     if (CALIBRATION_TAB) _validTabs.add("calibration");
     const _storedTab = safeStore.getItem("multiace.tab");
     const _isPluginTab = (s) => typeof s === "string" && s.startsWith("plugin:");
@@ -82,6 +82,8 @@ createApp({
       // (unit places, names, firmware flash) and Calibration (bowden path).
       items.push({key: "config", group: "config", label: t("ui.tabs.settings")});
       items.push({key: "devices", group: "config", label: t("ui.tabs.devices")});
+      items.push({key: "diagnostics", group: "config",
+                  label: t("ui.tabs.diagnostics")});
       if (CALIBRATION_TAB && state.mode !== "normal") {
         items.push({key: "calibration", group: "config",
                     label: t("ui.tabs.calibration")});
@@ -11065,6 +11067,81 @@ createApp({
     });
     if (tab.value === "enhanced_macros") loadEnhancedMacros();
 
+
+    // ENHANCED_2_DIAGNOSTICS_UI_V1
+    const diag = reactive({
+      busy:false, logsBusy:false, error:"", logsError:"",
+      mock:false, services:[], sources:[],
+      source:"web", level:"all", query:"", total:0, lines:[]
+    });
+
+    const diagLevels = ["all", "info", "warning", "error"];
+
+    const diagDownloadUrl = computed(() =>
+      `${API}/enhanced/diagnostics/download?source=${encodeURIComponent(diag.source)}`);
+
+    const diagCanDownload = computed(() =>
+      diag.sources.some(s => s.id === diag.source && s.available));
+
+    const diagServiceName = id => t(`ui.diagnostics.service_${id}`);
+    const diagStateName = state =>
+      t(`ui.diagnostics.status_${state || 'unknown'}`);
+
+    let diagRequest = 0;
+
+    async function loadDiagLogs() {
+      const request = ++diagRequest;
+      diag.logsBusy = true;
+      diag.logsError = "";
+      try {
+        const args = new URLSearchParams({
+          source:diag.source, level:diag.level,
+          query:diag.query, limit:"300"
+        });
+        const res = await fetch(`${API}/enhanced/diagnostics/logs?${args}`);
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok)
+          throw new Error(body.detail || `HTTP ${res.status}`);
+        if (request !== diagRequest) return;
+        diag.lines = Array.isArray(body.lines) ? body.lines : [];
+        diag.total = Number(body.total || 0);
+      } catch (e) {
+        if (request !== diagRequest) return;
+        diag.lines = [];
+        diag.total = 0;
+        diag.logsError = String(e.message || e);
+      } finally {
+        if (request === diagRequest) diag.logsBusy = false;
+      }
+    }
+
+    async function loadDiagnostics() {
+      if (diag.busy) return;
+      diag.busy = true;
+      diag.error = "";
+      try {
+        const res = await fetch(`${API}/enhanced/diagnostics`);
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok)
+          throw new Error(body.detail || `HTTP ${res.status}`);
+        diag.mock = body.mock === true;
+        diag.services = Array.isArray(body.services) ? body.services : [];
+        diag.sources = Array.isArray(body.sources) ? body.sources : [];
+        if (!diag.sources.some(s => s.id === diag.source))
+          diag.source = diag.sources[0]?.id || "web";
+        await loadDiagLogs();
+      } catch (e) {
+        diag.error = String(e.message || e);
+      } finally {
+        diag.busy = false;
+      }
+    }
+
+    watch(tab, value => {
+      if (value === "diagnostics") loadDiagnostics();
+    });
+    if (tab.value === "diagnostics") loadDiagnostics();
+
     const history = reactive({
       loaded: false, busy: false, error: "", jobs: [], detail: null,
       reprinting: "", stats: [], minSamples: 5, info: null,
@@ -11588,6 +11665,8 @@ createApp({
       pfScope, pfScopeAvailable, pfScopeActive, setPfScope,
       updateState, updateCheck, updateApply,
       debugState, debugEnable, debugDisable,
+      diag, diagLevels, diagDownloadUrl, diagCanDownload,
+      diagServiceName, diagStateName, loadDiagLogs, loadDiagnostics,
       navItems, topItems, subItems, topActive, openNav,
       cams, camList, camSecond, setCamSecond, camVisible, controlShown,
       MMU_CAM, mmuTileEl, setMmuEl, mmuTileTaken,

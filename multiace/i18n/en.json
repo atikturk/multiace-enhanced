@@ -4,6 +4,38 @@
     "name": "English"
   },
   "ui": {
+    "diagnostics": {
+      "title": "Diagnostics & Logs",
+      "subtitle": "Service status and centralized log inspection",
+      "logs_title": "System Logs",
+      "logs_hint": "Logs are displayed read-only.",
+      "source": "Log Source",
+      "level": "Level",
+      "search": "Search Text",
+      "search_hint": "Search logs...",
+      "filter": "Filter",
+      "download": "Download Log",
+      "matches": "matching lines",
+      "loading": "Loading...",
+      "no_logs": "No log entries to display.",
+      "level_all": "All",
+      "level_info": "Info",
+      "level_warning": "Warning",
+      "level_error": "Error",
+      "service_web": "Enhanced Web",
+      "service_moonraker": "Moonraker",
+      "service_klipper": "Klipper",
+      "service_spoolman": "Spoolman",
+      "status_online": "Online",
+      "status_offline": "Offline",
+      "status_demo": "Demo",
+      "status_unknown": "Unknown",
+      "status_not_configured": "Not configured",
+      "status_ready": "Ready",
+      "status_error": "Error",
+      "status_shutdown": "Shutdown",
+      "status_startup": "Starting"
+    },
     "enhanced_motion": {
       "title": "Motion Control",
       "home_all": "Home All",
@@ -158,6 +190,7 @@
       "other": "Other Macros"
     },
     "tabs": {
+      "diagnostics": "Diagnostics & Logs",
       "enhanced_macros": "Macros",
       "control": "Control",
       "print_hub": "Print Hub",
