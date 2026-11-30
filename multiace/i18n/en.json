@@ -4,7 +4,58 @@
     "name": "English"
   },
   "ui": {
+    "enhanced_status": {
+      "slot": "Slot",
+      "printer": {
+        "complete": "Completed",
+        "printing": "Printing",
+        "paused": "Paused",
+        "standby": "Standby",
+        "idle": "Idle",
+        "ready": "Ready",
+        "error": "Error",
+        "cancelled": "Cancelled",
+        "pausing": "Pausing",
+        "resuming": "Resuming",
+        "cancelling": "Cancelling"
+      },
+      "mode": {
+        "multi": "Multi Mode",
+        "head": "Head Mode",
+        "normal": "Normal Mode"
+      },
+      "ace": {
+        "ready": "Ready",
+        "busy": "Busy",
+        "idle": "Idle",
+        "offline": "Offline",
+        "error": "Error",
+        "loading": "Loading",
+        "unloading": "Unloading",
+        "connecting": "Connecting",
+        "disconnected": "Disconnected"
+      },
+      "channel": {
+        "wait_insert": "Waiting for filament",
+        "inited": "Initialized",
+        "preload_finish": "Preload completed",
+        "load_start": "Starting load",
+        "load_heat": "Heating",
+        "load_feeding": "Feeding filament",
+        "load_feed": "Feeding filament",
+        "load_doing": "Loading",
+        "load_finish": "Load completed",
+        "load_fail": "Load failed",
+        "unload_start": "Starting unload",
+        "unload_heat": "Heating",
+        "unload_retract": "Retracting filament",
+        "unload_doing": "Unloading",
+        "unload_finish": "Unload completed",
+        "unload_fail": "Unload failed"
+      }
+    },
     "header": {
+      "connection_attempts_failed": "All connection attempts failed",
       "connecting": "connecting…",
       "live": "live",
       "offline": "offline",

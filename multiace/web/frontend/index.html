@@ -382,10 +382,10 @@
       <p v-if="loadError" class="error">{{ loadError }}</p>
       <div class="status-row">
         <span class="pill" :class="'state-' + (state.printer_state || 'idle')">
-          {{ t('ui.dashboard.status_pill') }}: <strong>{{ state.printer_state || '-' }}</strong>
+          {{ t('ui.dashboard.status_pill') }}: <strong>{{ enhancedStateLabel(state.printer_state, 'printer') }}</strong>
         </span>
         <span class="pill">{{ t('ui.dashboard.active_pill') }}: <strong>MMU {{ dispIdx(state.active_device) }}</strong></span>
-        <span class="pill">{{ t('ui.dashboard.mode_pill') }}: <strong>{{ state.mode || '-' }}</strong></span>
+        <span class="pill">{{ t('ui.dashboard.mode_pill') }}: <strong>{{ enhancedStateLabel(state.mode, 'mode') }}</strong></span>
       </div>
       <div ref="wiringContainerEl" class="ace-th-wrap"
            :class="{'e2-ace-sandwich': uiTheme === 'new'
@@ -441,7 +441,17 @@
                   stroke-linecap="round"
                   stroke-linejoin="round"
                   class="e2-filament-outline"
-                  :class="'e2-filament-' + enhancedWirePhase(p)">
+                  :class="'e2-filament-' + enhancedWirePhase(p)"
+              v-if="enhancedWireFill(p) > 0"
+              :style="enhancedWireFill(p) < 1
+                ? {
+                    animation: 'none',
+                    strokeDasharray:
+                      (enhancedWireFill(p) * 100) + ' 100',
+                    strokeDashoffset: 0
+                  }
+                : {}"
+>
             </path>
 
             <!-- Gerçek filament rengi -->
@@ -453,7 +463,17 @@
                   stroke-linecap="round"
                   stroke-linejoin="round"
                   class="e2-wire-base"
-                  :class="'e2-wire-' + enhancedWirePhase(p)">
+                  :class="'e2-wire-' + enhancedWirePhase(p)"
+              v-if="enhancedWireFill(p) > 0"
+              :style="enhancedWireFill(p) < 1
+                ? {
+                    animation: 'none',
+                    strokeDasharray:
+                      (enhancedWireFill(p) * 100) + ' 100',
+                    strokeDashoffset: 0
+                  }
+                : {}"
+>
             </path>
 
             <!-- İşlem sırasında hareket eden ışıklı uç -->
@@ -515,7 +535,7 @@
                 <span v-if="typeof ace.humidity === 'number'" class="ace-humidity">
                   · {{ Math.round(ace.humidity) }} %rH
                 </span>
-                <span v-if="ace.status" class="ace-state-text"> · {{ ace.status }}</span>
+                <span v-if="ace.status" class="ace-state-text"> · {{ enhancedStateLabel(ace.status, 'ace') }}</span>
                 </template>
               </span>
               <span class="ace-card-actions" @click.stop>
@@ -878,7 +898,7 @@
               <span class="muted">{{ toolheadOps[t_.idx] === 'loading' ? t('ui.dashboard.load') : t('ui.dashboard.unload') }}…</span>
             </p>
             <p class="meta" v-else-if="t_.head_source_known">
-              <span v-if="t_.ace != null && t_.slot != null">MMU {{ dispIdx(t_.ace) }} / Slot {{ dispIdx(t_.slot) }}</span>
+              <span v-if="t_.ace != null && t_.slot != null">MMU {{ dispIdx(t_.ace) }} / {{ t('ui.enhanced_status.slot') }} {{ dispIdx(t_.slot) }}</span>
               <span v-if="t_.material && !t_.load_failed" class="th-meta-mat"> · {{ t_.material }}</span>
               <span v-if="t_.load_failed" class="error-inline"
                     :title="t('ui.dashboard.load_failed_hint')"> · {{ t('ui.dashboard.load_failed') }}</span>
@@ -902,7 +922,7 @@
   t_.head_source_known === true &&
   !t_.load_failed &&
   (!t_.channel_error || t_.channel_error === 'ok')
-) ? t('ui.dashboard.head_loaded') : t_.channel_state }}</code>
+) ? t('ui.dashboard.head_loaded') : enhancedStateLabel(t_.channel_state, 'channel') }}</code>
               <span v-if="t_.channel_error && t_.channel_error !== 'ok'" class="error-inline">
                 · {{ t_.channel_error }}
               </span>

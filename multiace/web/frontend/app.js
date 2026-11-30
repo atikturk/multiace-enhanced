@@ -175,6 +175,27 @@ createApp({
       }
       return t(key, safe);
     }
+
+    // ENHANCED_2_STATUS_I18N_V1
+    // Backend durum kodlari aynen korunur.
+    function enhancedStateLabel(value, group) {
+      const raw = String(value ?? "").trim();
+      if (!raw) return "-";
+
+      const key = `ui.enhanced_status.${group}.${raw.toLowerCase()}`;
+      const translated = t(key);
+
+      if (translated !== key) return translated;
+
+      if (group === "channel") {
+        const oldKey = `ui.channel_state.${raw.toLowerCase()}`;
+        const oldValue = t(oldKey);
+        if (oldValue !== oldKey) return oldValue;
+      }
+
+      return raw;
+    }
+
     function dispIdx(n) {
       if (n == null) return "-";
       return Number(n) + indexBase.value;
@@ -253,7 +274,15 @@ createApp({
       warn: conn.value.state === "warn",
       err:  conn.value.state === "err",
     }));
-    const connText = computed(() => conn.value.text);
+    const connText = computed(() => {
+      const raw = String(conn.value.text || "");
+      if (/all connection attempts failed/i.test(raw)) {
+        const key = "ui.header.connection_attempts_failed";
+        const value = t(key);
+        return value !== key ? value : raw;
+      }
+      return raw;
+    });
     const screenAvailable = ref(false);
     const state = reactive({
       ace_status: null, ace_temp: null,
@@ -2021,6 +2050,62 @@ createApp({
       if (slot?.state === "unloading") return "unloading";
 
       return "linked";
+    }
+
+
+    // ENHANCED_2_PTFE_FILL_V2
+    // 0 = bos, 0.5 = on yuklu, 1 = yuklu
+    function enhancedWireFill(p) {
+      const th = (state.toolheads || []).find(
+        x => Number(x.idx) === Number(p.toolhead)
+      );
+
+      if (!th) return 0;
+
+      const s = String(th.channel_state || "").toLowerCase();
+
+      // Filament bekleniyorsa kaynak atamasi,
+      // tupu dolu gostermek icin yeterli degildir.
+      if (s === "wait_insert" || s === "unload_finish")
+        return 0;
+
+      // On yukleme: filament yolun yarisinda.
+      // ENHANCED_2_PTFE_FILL_V3
+      // preload_finish tek basina yarim dolu anlamina gelmez.
+      // Kafa sensorleri yuklemeyi dogruluyorsa hat tamamen doludur.
+      if (s === "preload_finish") {
+        const fullyLoaded =
+          th.filament_at_extruder === true &&
+          th.filament_detected === true &&
+          th.head_source_known === true &&
+          !th.load_failed &&
+          (!th.channel_error || th.channel_error === "ok");
+
+        return fullyLoaded ? 1 : 0.5;
+      }
+
+      // Henuz kafaya ulasmamis on yuklu filament.
+      if (s === "preload_feed")
+        return 0.5;
+
+      // Hareket eden filamentin animasyonu devam eder.
+      if (
+        s.startsWith("load_") ||
+        s.startsWith("unload_") ||
+        s.startsWith("preload_")
+      )
+        return 1;
+
+      if (s === "loaded")
+        return 1;
+
+      if (th.filament_at_extruder === true)
+        return 1;
+
+      if (th.filament_at_extruder === false)
+        return 0;
+
+      return th.head_source_known ? 1 : 0;
     }
 
     function recomputeWiring() {
@@ -11044,6 +11129,7 @@ createApp({
       subText,
       sourceLabel,
       tab, version, printerName, printerFw, connClass, connText, screenAvailable,
+      enhancedStateLabel,
       state, loadError, run, macroLog,
       calibrationUi, connectedCalibrationAces, calibrationSelectedAce,
       calibrationSelectedSlot,
@@ -11080,7 +11166,7 @@ createApp({
       calibrationVerifyConfigured, calibrationAction, calibrationApply,
       calibrationVerifyValues,
       panelMode, panelAce, panelAceIdx, panelSlotHead, panelPages, panelPage, panelPageId, panelFeederHeads, setPanelPage,
-      panelSlotHeadLoaded, panelSlotActive, panelSlotLabel, panelSlotOp,
+      enhancedWireFill, panelSlotHeadLoaded, panelSlotActive, panelSlotLabel, panelSlotOp,
       panelMini, fullUiHref, uiTheme, uiThemeChoice, uiLight, setUiTheme, spoolPct, gaugeColor, thSettingsOpen, slotGaugePct, slotGaugeLabel, headGaugePct, headGaugeText,
       slotTitle, switchAce, loadSlot, slotIsEmpty, aceFlashEngine, aceHasDryer, aceHasDecoder, loadFeederHead, slotLoadedInHead, loadAll, unloadHead, unloadAll, cancelUnloadAll, anyUnloading, setHeadManual, setHeadFeeder, setHeadAce, headToggle, headSelect, aceOptionsForHead, headAceOf, aceProtoTitle, unitDriverLabel, assignUnit, forgetUnit, renameUnit, locateUnit, devNameValue, devNameInput, devNameCommit, deviceStatus, deviceDriver, driverOnlyActive, driverToggle, driverNote, driversRestartNeeded, perAceCount, aceCfwTitle, visibleAces, unwiredAces, gridAces, openHeadPicker, isToolheadOccupied, slotHeadHasNoAce, needsReload, toolheadOps, bgEnabledFor, multiBgPossible, setBgHead, bgMode, setBgMode, setPickupCleaning, setConfirmCommands, setRememberFilament, setPaSync, setAutoDry, autoDryValue, autoDryInput, autoDryCommit, autoDryPairInvalid, autoDryFieldError, autoDryEnable, autoDrySetMaster, autoDryMasters, spoolmanUrl, spoolmanBusy, spoolmanStatusText, saveSpoolmanUrl, setSpoolmanAuto, spoolmanSync,
       spoolmanConnected, spoolmanUrlSet, setSpoolMode, smQuery, smRows, smError, smBusy, smOpen, smSearchDebounced, smAdopt,

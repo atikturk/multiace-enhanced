@@ -1,6 +1,57 @@
 {
   "ui": {
+    "enhanced_status": {
+      "slot": "Yuva",
+      "printer": {
+        "complete": "Tamamlandı",
+        "printing": "Baskı yapılıyor",
+        "paused": "Duraklatıldı",
+        "standby": "Beklemede",
+        "idle": "Boşta",
+        "ready": "Hazır",
+        "error": "Hata",
+        "cancelled": "İptal edildi",
+        "pausing": "Duraklatılıyor",
+        "resuming": "Devam ediliyor",
+        "cancelling": "İptal ediliyor"
+      },
+      "mode": {
+        "multi": "Çoklu Mod",
+        "head": "Kafa Modu",
+        "normal": "Normal Mod"
+      },
+      "ace": {
+        "ready": "Hazır",
+        "busy": "Meşgul",
+        "idle": "Boşta",
+        "offline": "Çevrimdışı",
+        "error": "Hata",
+        "loading": "Yükleniyor",
+        "unloading": "Boşaltılıyor",
+        "connecting": "Bağlanıyor",
+        "disconnected": "Bağlantı kesildi"
+      },
+      "channel": {
+        "wait_insert": "Filament bekleniyor",
+        "inited": "Başlatıldı",
+        "preload_finish": "Ön yükleme tamamlandı",
+        "load_start": "Yükleme başlıyor",
+        "load_heat": "Isıtılıyor",
+        "load_feeding": "Filament besleniyor",
+        "load_feed": "Filament besleniyor",
+        "load_doing": "Yükleme sürüyor",
+        "load_finish": "Yükleme tamamlandı",
+        "load_fail": "Yükleme başarısız",
+        "unload_start": "Boşaltma başlıyor",
+        "unload_heat": "Isıtılıyor",
+        "unload_retract": "Filament geri çekiliyor",
+        "unload_doing": "Boşaltma sürüyor",
+        "unload_finish": "Boşaltma tamamlandı",
+        "unload_fail": "Boşaltma başarısız"
+      }
+    },
     "header": {
+      "connection_attempts_failed": "Bağlantı kurulamadı",
       "connecting": "bağlanıyor…",
       "live": "canlı",
       "offline": "çevrimdışı",
