@@ -7,6 +7,7 @@ from pathlib import Path
 import enhanced_update_conditions as conditions
 import enhanced_update_config_simulator as config_sim
 import enhanced_update_inventory as inventory
+import enhanced_update_install_audit as install_audit
 import enhanced_update_journal as journal
 import enhanced_update_recovery as recovery
 import enhanced_update_simulator as simulator
@@ -42,6 +43,7 @@ def run_conditional_simulation(
     include_configuration=False,
     keep_config=False,
     fail_after_configuration=False,
+    synthetic_postflight_gate=None,
 ):
     """Simulate file copies and config changes in one transaction.
 
@@ -49,6 +51,20 @@ def run_conditional_simulation(
     """
     root = simulator._sandbox(root)
     package = Path(package).resolve()
+
+    # Installer identity must match the reviewed baseline BEFORE
+    # building a transaction or touching any simulated target.
+    audit = install_audit.audit_installer(package)
+
+    if (
+        audit.get("read_only") is not True
+        or audit.get("source_changed") is not False
+        or audit.get("missing_markers") != []
+        or audit.get("apply_ready") is not False
+    ):
+        raise ValueError(
+            "installer audit mismatch: reviewed baseline required"
+        )
 
     plan = conditions.build_conditional_plan(
         package,
@@ -81,6 +97,12 @@ def run_conditional_simulation(
         raise ValueError(
             "failure injection requires configuration simulation"
         )
+
+    if (
+        synthetic_postflight_gate is not None
+        and not callable(synthetic_postflight_gate)
+    ):
+        raise TypeError("synthetic postflight gate must be callable")
 
     # Determine whether configuration is safe to merge BEFORE
     # creating a journal or changing any installation target.
@@ -158,6 +180,17 @@ def run_conditional_simulation(
                 "conditional postflight failed: "
                 + "; ".join(result["errors"])
             )
+
+        # Synthetic gate only: no actual service operations occur.
+        # A veto or exception triggers the journal rollback below.
+        if synthetic_postflight_gate is not None:
+            accepted = synthetic_postflight_gate(
+                dict(plan), dict(result)
+            )
+            if accepted is not True:
+                raise RuntimeError(
+                    "synthetic postflight gate denied commit"
+                )
 
         journal.commit_transaction(
             storage, verified=True
