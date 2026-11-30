@@ -693,7 +693,14 @@
               <span class="muted">{{ t('ui.common.empty') }}</span>
             </p>
             <p class="meta meta-channel" v-if="t_.channel_state">
-              <code>{{ t_.channel_state }}</code>
+              <code :title="t_.channel_state">{{ (
+  t_.channel_state === 'preload_finish' &&
+  t_.filament_at_extruder === true &&
+  t_.filament_detected === true &&
+  t_.head_source_known === true &&
+  !t_.load_failed &&
+  (!t_.channel_error || t_.channel_error === 'ok')
+) ? t('ui.dashboard.head_loaded') : t_.channel_state }}</code>
               <span v-if="t_.channel_error && t_.channel_error !== 'ok'" class="error-inline">
                 · {{ t_.channel_error }}
               </span>

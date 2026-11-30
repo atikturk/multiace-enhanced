@@ -194,7 +194,8 @@
       "dry_bits_none": "Rotisserie / auto-roll: no dryer block in the status frame",
       "head_set_filament": "Set this head's filament colour/material",
       "reader_counts_hint": "SpoolLink resolved this spool (Spoolman #{id}) - SpoolLink/Moonraker counts this head",
-      "slot_head_no_ace": "Head {head} has no MMU (feeder/manual) - load it with its own Load button"
+      "slot_head_no_ace": "Head {head} has no MMU (feeder/manual) - load it with its own Load button",
+      "head_loaded": "Filament loaded"
     },
     "config": {
       "ace2_after": "after ACE 1",
