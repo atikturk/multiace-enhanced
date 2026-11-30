@@ -1,5 +1,23 @@
 {
   "ui": {
+    "enhanced_motion": {
+      "title": "Hareket Kontrolü",
+      "home_all": "Tümünü Home Yap",
+      "motors_off": "Motorları Serbest Bırak",
+      "homed": "Hazır",
+      "not_homed": "Home gerekli",
+      "home_first": "Hareket için önce ilgili ekseni Home yapın.",
+      "unavailable": "Hareket kontrolü kullanılamıyor.",
+      "demo": "Demo: Hareket simüle edildi.",
+      "sent": "Hareket komutu gönderildi."
+    },
+    "enhanced_macro_params": {
+      "choose": "Seçiniz",
+      "optional": "Boş bırakılabilir",
+      "run": "Makroyu Çalıştır",
+      "required": "Zorunlu parametre",
+      "invalid": "Geçersiz parametre"
+    },
     "enhanced_status": {
       "slot": "Yuva",
       "printer": {
@@ -57,7 +75,28 @@
       "offline": "çevrimdışı",
       "ws_error": "WS hatası"
     },
+    "enhanced_macros": {
+      "title": "Klipper Makroları",
+      "available": "kullanılabilir makro",
+      "search": "Makro ara...",
+      "expand": "Tümünü Aç",
+      "collapse": "Tümünü Kapat",
+      "loading": "Makrolar yükleniyor...",
+      "empty": "Bu grupta makro bulunamadı.",
+      "invalid": "Geçersiz makro adı.",
+      "demo": "Demo: {name} seçildi. Komut gönderilmedi.",
+      "run_title": "Makroyu çalıştır",
+      "run_question": "Bu makro yazıcıda çalıştırılacak. Onaylıyor musunuz?",
+      "run": "Çalıştır",
+      "sent": "{name} komutu gönderildi.",
+      "multiace": "MultiACE Makroları",
+      "print": "Baskı Makroları",
+      "calibration": "Kalibrasyon",
+      "filament": "Filament İşlemleri",
+      "other": "Diğer Makrolar"
+    },
     "tabs": {
+      "enhanced_macros": "Makrolar",
       "dashboard": "Panel",
       "dry": "Kurutma",
       "config": "Ayarlar",

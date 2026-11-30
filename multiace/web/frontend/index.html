@@ -2404,6 +2404,7 @@
           </div>
         </section>
 
+
       <div class="control-console">
         <h3>{{ t('ui.control.console') }}</h3>
         <div ref="consoleEl" class="console-log">
@@ -2437,6 +2438,214 @@
         <p v-if="consoleCommandError" class="error small">
           {{ consoleCommandError }}
         </p>
+      </div>
+
+      <!-- ENHANCED_2_MOTION_BELOW_CONSOLE_V1 -->
+<!-- ENHANCED_2_THERMAL_MOTION_ROW_V1 -->
+<section class="enh-motion-card">
+
+  <header class="enh-motion-header">
+    <div>
+      <span class="enh-motion-eyebrow">KONTROL</span>
+      <h2>{{ t('ui.enhanced_motion.title') }}</h2>
+    </div>
+
+    <span v-if="motionCtl.mock" class="enh-motion-demo">
+      DEMO
+    </span>
+  </header>
+
+  <div class="enh-motion-toolbar">
+    <button type="button"
+            :disabled="!motionReady || motionBusy"
+            @click="sendMotion('home')">
+      {{ t('ui.enhanced_motion.home_all') }}
+    </button>
+
+    <button type="button"
+            :disabled="!motionReady || motionBusy"
+            @click="sendMotion('motors_off')">
+      {{ t('ui.enhanced_motion.motors_off') }}
+    </button>
+  </div>
+
+  <p v-if="!motionReady" class="enh-motion-hint">
+    {{ t('ui.enhanced_motion.unavailable') }}
+  </p>
+
+  <p v-else-if="!['X','Y','Z'].every(motionHomed)"
+     class="enh-motion-hint">
+    {{ t('ui.enhanced_motion.home_first') }}
+  </p>
+
+  <div class="enh-motion-grid">
+
+    <div v-for="axis in ['X','Y','Z']"
+         :key="axis"
+         class="enh-motion-axis">
+
+      <div class="enh-motion-axis-head">
+        <strong>{{ axis }}</strong>
+
+        <span :class="{homed: motionHomed(axis)}">
+          {{ motionHomed(axis)
+             ? t('ui.enhanced_motion.homed')
+             : t('ui.enhanced_motion.not_homed') }}
+        </span>
+
+        <button type="button"
+                :disabled="!motionReady || motionBusy"
+                @click="sendMotion('home', axis)">
+          Home {{ axis }}
+        </button>
+      </div>
+
+      <div class="enh-motion-steps">
+        <button v-for="step in motionSteps(axis)"
+                :key="axis + '-' + step"
+                type="button"
+                :disabled="!motionReady || motionBusy || !motionHomed(axis)"
+                @click="sendMotion('jog', axis, step)">
+          {{ step > 0 ? '+' : '' }}{{ step }}
+        </button>
+      </div>
+
+    </div>
+  </div>
+
+  <p v-if="motionNotice" class="enh-motion-notice">
+    {{ motionNotice }}
+  </p>
+
+  <p v-if="motionError" class="enh-motion-error">
+    {{ motionError }}
+  </p>
+
+</section>
+
+    </section>
+
+
+    <!-- ENHANCED_2_MACROS_TAB_V1 -->
+    <section v-show="tab==='enhanced_macros'"
+             class="enhanced-macros-tab">
+      <header class="em-head">
+        <div>
+          <h2>{{ t('ui.enhanced_macros.title') }}</h2>
+          <span class="muted small">
+            {{ macroState.counts.visible }}
+            {{ t('ui.enhanced_macros.available') }}
+          </span>
+        </div>
+
+        <div class="em-actions">
+          <input type="search"
+                 v-model="macroState.query"
+                 :placeholder="t('ui.enhanced_macros.search')">
+          <button @click="macroToggleAll(true)">
+            {{ t('ui.enhanced_macros.expand') }}
+          </button>
+          <button @click="macroToggleAll(false)">
+            {{ t('ui.enhanced_macros.collapse') }}
+          </button>
+          <button @click="loadEnhancedMacros"
+                  :disabled="macroState.loading">
+            {{ t('ui.common.reload') }}
+          </button>
+        </div>
+      </header>
+
+      <p v-if="macroState.error" class="error">
+        {{ macroState.error }}
+      </p>
+      <p v-if="macroState.notice" class="em-notice">
+        {{ macroState.notice }}
+      </p>
+      <p v-if="macroState.loading" class="muted">
+        {{ t('ui.enhanced_macros.loading') }}
+      </p>
+
+      <div v-for="group in macroCategories"
+           :key="group.key"
+           class="em-group">
+        <button type="button"
+                class="em-group-header"
+                :aria-expanded="macroOpen[group.key]"
+                @click="macroOpen[group.key] = !macroOpen[group.key]">
+          <span>
+            {{ macroOpen[group.key] ? '▾' : '▸' }}
+            {{ t(group.label) }}
+          </span>
+          <span class="em-count">
+            {{ macroShown(group.key).length }}
+          </span>
+        </button>
+
+        <div v-show="macroOpen[group.key]" class="em-grid">
+
+<!-- ENHANCED_2_MACRO_PARAMS_V3 -->
+<div v-for="item in macroShown(group.key)"
+     :key="item.object || item.name"
+     class="em-macro-unit"
+     :class="{'em-expanded': macroExpanded === item.name}">
+
+  <button type="button"
+          class="em-macro"
+          :disabled="!!macroState.sending"
+          :aria-expanded="macroFields(item).length
+            ? macroExpanded === item.name : undefined"
+          @click="macroToggle(item)">
+    <span>{{ item.name }}</span>
+    <span v-if="macroFields(item).length">
+      {{ macroExpanded === item.name ? '▴' : '▾' }}
+    </span>
+  </button>
+
+  <div v-if="macroExpanded === item.name &&
+             macroFields(item).length"
+       class="em-param-panel">
+
+    <label v-for="field in macroFields(item)"
+           :key="field.key">
+      <span>
+        {{ field.key }}
+        <b v-if="field.required">*</b>
+      </span>
+
+      <select v-if="field.options"
+              v-model="macroParamValues[item.name][field.key]">
+        <option value="">
+          {{ t('ui.enhanced_macro_params.choose') }}
+        </option>
+        <option v-for="option in field.options"
+                :key="option"
+                :value="option">
+          {{ option }}
+        </option>
+      </select>
+
+      <input v-else
+             type="number"
+             step="any"
+             v-model="macroParamValues[item.name][field.key]"
+             :placeholder="t('ui.enhanced_macro_params.optional')">
+    </label>
+
+    <button type="button"
+            class="em-param-run"
+            :disabled="!!macroState.sending"
+            @click="runEnhancedMacro(item, true)">
+      {{ t('ui.enhanced_macro_params.run') }}
+    </button>
+  </div>
+</div>
+
+
+          <p v-if="!macroShown(group.key).length"
+             class="muted small em-empty">
+            {{ t('ui.enhanced_macros.empty') }}
+          </p>
+        </div>
       </div>
     </section>
 

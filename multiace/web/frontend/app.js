@@ -20,7 +20,7 @@ createApp({
     const CALIBRATION_TAB = true;
     // Orca profile section in Config (profile download + tool map).
     const ORCA_SECTION = true;
-    const _validTabs = new Set(["dashboard", "control", "history", "queue", "favorites", "spools", "config", "devices"]);
+    const _validTabs = new Set(["dashboard", "control", "enhanced_macros", "history", "queue", "favorites", "spools", "config", "devices"]);
     if (CALIBRATION_TAB) _validTabs.add("calibration");
     const _storedTab = safeStore.getItem("multiace.tab");
     const _isPluginTab = (s) => typeof s === "string" && s.startsWith("plugin:");
@@ -70,6 +70,7 @@ createApp({
       // Print Hub children, in their fixed order: Control, History, Queue,
       // Favorites. Each feature adds its own entry here.
       items.push({key: "control", group: "printhub", label: t("ui.tabs.control")});
+      items.push({key: "enhanced_macros", group: "printhub", label: t("ui.tabs.enhanced_macros")});
       items.push({key: "history", group: "printhub",
                   label: t("ui.tabs.history")});
       items.push({key: "queue", group: "printhub",
@@ -10319,6 +10320,90 @@ createApp({
       }
     }
 
+
+    // ENHANCED_2_THERMAL_MOTION_ROW_V1
+    const motionCtl = reactive({
+      state: "",
+      homed_axes: "",
+      position: null,
+      mock: false,
+    });
+
+    const motionBusy = ref(false);
+    const motionError = ref("");
+    const motionNotice = ref("");
+
+    const motionReady = computed(() =>
+      ["standby", "complete", "cancelled"].includes(
+        String(motionCtl.state || "").toLowerCase()
+      )
+    );
+
+    function motionHomed(axis) {
+      return String(motionCtl.homed_axes || "")
+        .toUpperCase().includes(axis);
+    }
+
+    function motionSteps(axis) {
+      return axis === "Z"
+        ? [-25, -1, -0.1, 0.1, 1, 25]
+        : [-100, -10, -1, 1, 10, 100];
+    }
+
+    async function loadMotion() {
+      if (motionBusy.value) return;
+
+      try {
+        const r = await fetch(`${API}/enhanced/motion`);
+        const j = await r.json().catch(() => ({}));
+
+        if (!r.ok)
+          throw new Error(j.detail || `HTTP ${r.status}`);
+
+        Object.assign(motionCtl, j);
+        motionError.value = "";
+      } catch (e) {
+        motionCtl.state = "";
+        motionCtl.homed_axes = "";
+        motionError.value = String(e.message || e);
+      }
+    }
+
+    async function sendMotion(action, axis = "", step = null) {
+      if (motionBusy.value || !motionReady.value) return;
+      if (action === "jog" && !motionHomed(axis)) return;
+
+      motionBusy.value = true;
+      motionError.value = "";
+      motionNotice.value = "";
+
+      try {
+        const body = {action};
+        if (axis) body.axis = axis;
+        if (step !== null) body.step = step;
+
+        const r = await fetch(`${API}/enhanced/motion`, {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(body),
+        });
+
+        const j = await r.json().catch(() => ({}));
+
+        if (!r.ok || j.ok === false)
+          throw new Error(j.detail || `HTTP ${r.status}`);
+
+        motionNotice.value = j.mock
+          ? t("ui.enhanced_motion.demo")
+          : t("ui.enhanced_motion.sent");
+      } catch (e) {
+        motionError.value = String(e.message || e);
+      } finally {
+        motionBusy.value = false;
+        await loadMotion();
+      }
+    }
+
     const printCtlLimits = reactive({
       ranges: {speed: {min: 25, max: 300}, flow: {min: 75, max: 125},
                fan: {min: 0, max: 100}},
@@ -10614,8 +10699,10 @@ createApp({
     const CONTROL_POLL_MS = 2000;
     let controlTimer = null;
     let webcamRetryTick = 0;
+    let motionPollCounter = 0;
     function controlPoll() {
       loadPrintControl();
+      if (++motionPollCounter % 3 === 1) loadMotion();
       loadConsole();
       // No camera yet (Moonraker was slow, or it was added later): look again
       // every ~10 s while the tab is open instead of waiting for a click.
@@ -10711,6 +10798,273 @@ createApp({
     // Moonraker owns duration and result; multiACE owns the plan, the
     // assignment and the swaps. The table shows the join, not a copy.
     // =================================================================
+
+    // ENHANCED_2_MACROS_TAB_V1
+    // Tüm gruplar başlangıçta açık; tek, kaydırılabilir sayfa.
+    const macroCategories = [
+      {key:"multiace", label:"ui.enhanced_macros.multiace"},
+      {key:"print", label:"ui.enhanced_macros.print"},
+      {key:"calibration", label:"ui.enhanced_macros.calibration"},
+      {key:"filament", label:"ui.enhanced_macros.filament"},
+      {key:"other", label:"ui.enhanced_macros.other"},
+    ];
+
+    const macroOpen = reactive({
+      multiace:true, print:true, calibration:true,
+      filament:true, other:true,
+    });
+
+    const macroState = reactive({
+      loaded:false, loading:false, error:"",
+      notice:"", sending:"", query:"",
+      categorized:{
+        multiace:[], print:[], calibration:[],
+        filament:[], other:[],
+      },
+      counts:{all:0, visible:0, hidden:0},
+    });
+
+    function macroShown(key) {
+      const items = macroState.categorized[key] || [];
+      const query = macroState.query.trim().toLowerCase();
+      return query
+        ? items.filter(x =>
+            String(x.name || "").toLowerCase().includes(query))
+        : items;
+    }
+
+    function macroToggleAll(value) {
+      for (const group of macroCategories) {
+        macroOpen[group.key] = value;
+      }
+    }
+
+    async function loadEnhancedMacros() {
+      if (macroState.loading) return;
+      macroState.loading = true;
+      macroState.error = "";
+
+      try {
+        const r = await fetch(`${API}/enhanced/macros`);
+        const j = await r.json().catch(() => ({}));
+
+        if (!r.ok || j.error) {
+          throw new Error(j.error || j.detail || `HTTP ${r.status}`);
+        }
+
+        for (const group of macroCategories) {
+          const items = j.categorized?.[group.key];
+          macroState.categorized[group.key] =
+            Array.isArray(items) ? items : [];
+        }
+
+
+        // ENHANCED_2_BUILTIN_TOOLS_T0_T3_V1
+        // T0-T3 are native Klipper tool commands, not gcode_macro objects.
+        const listedNames = new Set(
+          macroCategories.flatMap(group =>
+            macroState.categorized[group.key] || []
+          ).map(item => String(item.name || "").toUpperCase())
+        );
+
+        const builtinTools = [0, 1, 2, 3]
+          .map(n => ({
+            name: `T${n}`,
+            object: null,
+            group: "other",
+            builtin: true,
+          }))
+          .filter(item => !listedNames.has(item.name));
+
+        macroState.categorized.other = [
+          ...macroState.categorized.other,
+          ...builtinTools,
+        ].sort((a, b) => {
+          const an = /^T(\d+)$/i.exec(String(a.name || ""));
+          const bn = /^T(\d+)$/i.exec(String(b.name || ""));
+
+          if (an && bn)
+            return Number(an[1]) - Number(bn[1]);
+
+          if (an) return -1;
+          if (bn) return 1;
+
+          return String(a.name || "").localeCompare(
+            String(b.name || ""),
+            undefined,
+            {sensitivity: "base"}
+          );
+        });
+
+        macroState.counts = j.counts || {
+          all:0, visible:0, hidden:0
+        };
+
+        // Count native tool commands in the displayed UI total.
+        macroState.counts.visible =
+          Number(macroState.counts.visible || 0) + builtinTools.length;
+        macroState.counts.all =
+          Number(macroState.counts.all || 0) + builtinTools.length;
+
+        macroState.loaded = true;
+      } catch (e) {
+        macroState.error = String(e.message || e);
+      } finally {
+        macroState.loading = false;
+      }
+    }
+
+
+    // ENHANCED_2_MACRO_PARAMS_V3
+    const macroParameterDefs = {
+      ACE_LEAN_FLUSH: [
+        {key:"LENGTH", numeric:true},
+        {key:"TEMP", numeric:true},
+      ],
+      SET_ACE_MODE: [
+        {key:"MODE", required:true,
+         options:["normal","single","multi","head"]},
+        {key:"HEAD", numeric:true, integer:true},
+      ],
+      INNER_RESUME: [
+        {key:"REPLENISH", numeric:true, integer:true},
+        {key:"REPLENISH_EXTRUDER", numeric:true, integer:true},
+        {key:"VELOCITY", numeric:true},
+      ],
+    };
+
+    const macroExpanded = ref("");
+    const macroParamValues = reactive({});
+
+    function macroFields(item) {
+      return macroParameterDefs[
+        String(item?.name || "").toUpperCase()
+      ] || [];
+    }
+
+    function macroToggle(item) {
+      const name = String(item?.name || "").trim();
+
+      if (!macroFields(item).length) {
+        runEnhancedMacro(item);
+        return;
+      }
+
+      if (!macroParamValues[name])
+        macroParamValues[name] = {};
+
+      macroExpanded.value =
+        macroExpanded.value === name ? "" : name;
+
+      macroState.error = "";
+    }
+
+    function runEnhancedMacro(item, useParams = false) {
+      const name = String(item?.name || "").trim();
+      if (!name) return;
+
+      // G-code makro adı dışında herhangi bir komut kabul etme.
+      if (!/^[A-Za-z0-9_]+$/.test(name)) {
+        macroState.error = t("ui.enhanced_macros.invalid");
+        return;
+      }
+
+
+      let script = name;
+
+      if (useParams) {
+        const values = macroParamValues[name] || {};
+
+        for (const field of macroFields(item)) {
+          const value = String(values[field.key] ?? "").trim();
+
+          if (!value) {
+            if (field.required) {
+              macroState.error =
+                t("ui.enhanced_macro_params.required") +
+                ": " + field.key;
+              return;
+            }
+            continue;
+          }
+
+          if (field.options && !field.options.includes(value)) {
+            macroState.error =
+              t("ui.enhanced_macro_params.invalid") +
+              ": " + field.key;
+            return;
+          }
+
+          if (field.numeric) {
+            const valid =
+              /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)$/.test(value);
+
+            if (!valid || !Number.isFinite(Number(value)) ||
+                (field.integer && !Number.isInteger(Number(value)))) {
+              macroState.error =
+                t("ui.enhanced_macro_params.invalid") +
+                ": " + field.key;
+              return;
+            }
+          }
+
+          script += ` ${field.key}=${value}`;
+        }
+
+        if (name.toUpperCase() === "INNER_RESUME" &&
+            Number(values.REPLENISH || 0) !== 0 &&
+            String(values.REPLENISH_EXTRUDER ?? "").trim() === "") {
+          macroState.error =
+            t("ui.enhanced_macro_params.required") +
+            ": REPLENISH_EXTRUDER";
+          return;
+        }
+      }
+
+      // WSL mock modunda hiçbir fiziksel yazıcı komutu gönderilmez.
+      if (state.mock === true) {
+        macroState.notice = t("ui.enhanced_macros.demo", {name:script});
+        return;
+      }
+
+      confirm({
+        title: t("ui.enhanced_macros.run_title"),
+        message:
+          `<p><code>${escapeHtml(script)}</code></p>` +
+          `<p>${escapeHtml(t("ui.enhanced_macros.run_question"))}</p>`,
+        okLabel: t("ui.enhanced_macros.run"),
+        onOk: async () => {
+          if (macroState.sending) return;
+          macroState.sending = name;
+          macroState.notice = "";
+          macroState.error = "";
+
+          try {
+            const r = await fetch(`${API}/plugin-api/gcode`, {
+              method:"POST",
+              headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({script}),
+            });
+            const j = await r.json().catch(() => ({}));
+            if (!r.ok || j.ok === false) {
+              throw new Error(j.detail || j.error || `HTTP ${r.status}`);
+            }
+            macroState.notice =
+              t("ui.enhanced_macros.sent", {name:script});
+          } catch (e) {
+            macroState.error = String(e.message || e);
+          } finally {
+            macroState.sending = "";
+          }
+        },
+      });
+    }
+
+    watch(tab, value => {
+      if (value === "enhanced_macros") loadEnhancedMacros();
+    });
+    if (tab.value === "enhanced_macros") loadEnhancedMacros();
+
     const history = reactive({
       loaded: false, busy: false, error: "", jobs: [], detail: null,
       reprinting: "", stats: [], minSamples: 5, info: null,
@@ -11118,6 +11472,10 @@ createApp({
       window.removeEventListener("beforeunload", _onBeforeUnload);
     });
     return {
+      macroParamValues, macroExpanded,
+      macroFields, macroToggle,
+      macroCategories, macroOpen, macroState, macroShown,
+      macroToggleAll, loadEnhancedMacros, runEnhancedMacro,
       history, loadHistory, openHistoryDetail, historyRowKey, historyColors,
       fmtDuration, reprintJob, historyColumnInfo, swapKindLabel,
       gpreview, gpreviewCanvasEl, openGcodePreview, closeGcodePreview,
@@ -11243,6 +11601,9 @@ createApp({
       enhancedTemperatureDisplayLabel, enhancedFormatTemperature,
       enhancedTemperatureControllable, enhancedTemperatureDraftValue,
       enhancedSetTemperatureDraft, enhancedSetTemperature,
+      motionCtl, motionBusy, motionError, motionNotice,
+      motionReady, motionHomed, motionSteps,
+      loadMotion, sendMotion,
       printCtl, printCtlLimits, printCtlDraft, printCtlBusy, printCtlError, printCtlCan,
       printCtlNotice, printCtlQueued, printCtlRestart, printCtlRestartBlocked,
       printCtlTempDraft, printCtlTempShown,

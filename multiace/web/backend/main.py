@@ -2993,6 +2993,151 @@ async def _require_enclosure_drivable() -> None:
         raise HTTPException(409, "the enclosure is running a mode and drives "
                                  "its fans itself; stop it first")
 
+
+# ENHANCED_2_MOTION_API_V1
+# Snapmaker U1 motion controls. Mock mode never contacts Moonraker.
+_enhanced_motion_mock_homed = set()
+_enhanced_motion_mock_pos = {"X": 0.0, "Y": 0.0, "Z": 0.0}
+_enhanced_motion_lock = asyncio.Lock()
+
+
+async def _enhanced_motion_state(request: Request) -> dict:
+    if MOCK_MODE or _mock_enabled(request):
+        pc = _mock_load("mock_print_control.json") or {}
+        return {
+            "state": str(pc.get("state") or "standby").lower(),
+            "homed_axes": "".join(
+                a.lower() for a in "XYZ"
+                if a in _enhanced_motion_mock_homed
+            ),
+            "position": dict(_enhanced_motion_mock_pos),
+            "mock": True,
+        }
+
+    try:
+        status = await _print_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"moonraker: {e}")
+
+    toolhead = status.get("toolhead") or {}
+    print_stats = status.get("print_stats") or {}
+
+    if not toolhead or not print_stats:
+        raise HTTPException(503, "printer motion status unavailable")
+
+    return {
+        "state": str(print_stats.get("state") or "").lower(),
+        "homed_axes": str(toolhead.get("homed_axes") or "").lower(),
+        "position": toolhead.get("position"),
+        "mock": False,
+    }
+
+
+@app.get("/api/enhanced/motion")
+async def enhanced_motion_get(request: Request) -> dict:
+    return await _enhanced_motion_state(request)
+
+
+@app.post("/api/enhanced/motion")
+async def enhanced_motion_post(request: Request, payload: dict) -> dict:
+    action = str(payload.get("action") or "").lower()
+    axis = str(payload.get("axis") or "").upper()
+    raw_step = payload.get("step")
+
+    if action not in ("home", "jog", "motors_off"):
+        raise HTTPException(400, "unknown motion action")
+
+    if action == "home":
+        if axis not in ("", "X", "Y", "Z"):
+            raise HTTPException(400, "invalid home axis")
+        script = "G28 " + axis if axis else "G28"
+
+    elif action == "motors_off":
+        if axis:
+            raise HTTPException(400, "motors_off takes no axis")
+        script = "M84"
+
+    else:
+        if axis not in ("X", "Y", "Z"):
+            raise HTTPException(400, "invalid jog axis")
+
+        if isinstance(raw_step, bool) or not isinstance(
+            raw_step, (int, float)
+        ):
+            raise HTTPException(400, "invalid jog distance")
+
+        step = float(raw_step)
+        allowed = (
+            (-100, -10, -1, 1, 10, 100)
+            if axis in ("X", "Y")
+            else (-25, -1, -0.1, 0.1, 1, 25)
+        )
+
+        if step not in allowed:
+            raise HTTPException(400, "unsupported jog distance")
+
+        feed = 600 if axis == "Z" else 6000
+        distance = format(step, "g")
+
+        script = (
+            "SAVE_GCODE_STATE NAME=MULTIACE_WEB_JOG\\n"
+            "G91\\n"
+            f"G1 {axis}{distance} F{feed}\\n"
+            "RESTORE_GCODE_STATE NAME=MULTIACE_WEB_JOG"
+        )
+
+    async with _enhanced_motion_lock:
+        state = await _enhanced_motion_state(request)
+
+        if state["state"] in ("printing", "paused"):
+            raise HTTPException(
+                409, "motion locked during printing or pause"
+            )
+
+        if state["state"] in ("error", "shutdown"):
+            raise HTTPException(409, "printer is not ready")
+
+        if action == "jog":
+            if axis.lower() not in state["homed_axes"]:
+                raise HTTPException(409, "home axis before jogging")
+
+        if state["mock"]:
+            if action == "home":
+                _enhanced_motion_mock_homed.update(
+                    "XYZ" if not axis else axis
+                )
+            elif action == "motors_off":
+                _enhanced_motion_mock_homed.clear()
+            else:
+                _enhanced_motion_mock_pos[axis] += step
+
+            result = await _enhanced_motion_state(request)
+            return {
+                "ok": True,
+                "mock": True,
+                "script": script,
+                **result,
+            }
+
+        if _homing_active():
+            raise HTTPException(409, "homing in progress")
+
+        try:
+            await _mr_post(
+                "/printer/gcode/script",
+                {"script": script},
+                timeout=120.0 if action == "home" else 30.0,
+            )
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"moonraker: {e}")
+
+        return {
+            "ok": True,
+            "mock": False,
+            "script": script,
+        }
+
+
 @app.get("/api/print-control")
 async def print_control_state(request: Request) -> dict:
     if _mock_enabled(request):
@@ -3367,6 +3512,142 @@ _MACRO_BUCKETS = (
     ("mode",   lambda m: m.startswith("ACEF__Mode") or m == "SET_ACE_MODE"),
     ("status", lambda m: m.startswith("ACEG__")),
 )
+
+
+# ENHANCED_2_MACROS_API_V1
+# Eski Enhanced makro kesfi: tum kullanici makrolari,
+# Mainsail gorunurluk kurallari ve bes kategori.
+
+_ENHANCED_MACRO_GROUPS = (
+    "multiace", "print", "calibration", "filament", "other"
+)
+
+def _enhanced_macro_group(name: str) -> str:
+    u = str(name or "").upper()
+
+    if "ACE" in u or "MULTIACE" in u:
+        return "multiace"
+    if any(x in u for x in (
+        "FILAMENT", "LOAD", "UNLOAD", "PURGE", "RETRACT", "M600"
+    )):
+        return "filament"
+    if any(x in u for x in (
+        "CALIB", "BED_MESH", "SCREW", "Z_TILT",
+        "PID", "SHAPER", "PROBE", "LEVEL"
+    )):
+        return "calibration"
+    if any(x in u for x in (
+        "PRINT", "PAUSE", "RESUME", "CANCEL"
+    )):
+        return "print"
+    return "other"
+
+
+@app.get("/api/enhanced/macros")
+async def list_enhanced_macros(request: Request) -> dict:
+    if _mock_enabled(request):
+        data = _mock_load("mock_enhanced_macros.json")
+        if isinstance(data, dict):
+            return {**data, "mock": True}
+        return {
+            "all": [], "categorized": {
+                k: [] for k in _ENHANCED_MACRO_GROUPS
+            },
+            "counts": {"all": 0, "visible": 0, "hidden": 0},
+            "mock": True,
+        }
+
+    try:
+        objects_data = await _mr_get("/printer/objects/list")
+        config_data = await _mr_get("/printer/objects/query?configfile")
+    except httpx.HTTPError as e:
+        return {
+            "all": [],
+            "categorized": {
+                k: [] for k in _ENHANCED_MACRO_GROUPS
+            },
+            "counts": {"all": 0, "visible": 0, "hidden": 0},
+            "error": f"moonraker: {e}",
+        }
+
+    objects = objects_data.get("result", {}).get("objects", []) or []
+
+    settings = (
+        config_data.get("result", {})
+        .get("status", {})
+        .get("configfile", {})
+        .get("settings", {})
+        or {}
+    )
+    settings_lower = {
+        str(k).lower(): v
+        for k, v in settings.items()
+        if isinstance(v, dict)
+    }
+
+    raw = sorted(
+        (
+            name for name in objects
+            if isinstance(name, str)
+            and name.lower().startswith("gcode_macro ")
+        ),
+        key=str.lower,
+    )
+
+    categories = {
+        k: [] for k in _ENHANCED_MACRO_GROUPS
+    }
+    visible = []
+    hidden = []
+
+    for obj in raw:
+        name = obj[len("gcode_macro "):].strip()
+        if not name:
+            continue
+
+        cfg = settings_lower.get(obj.lower(), {})
+
+        reason = None
+        if name.startswith("_"):
+            reason = "underscore"
+        elif name.upper().startswith("ACEH__UPDATE_"):
+            reason = "firmware_update_hidden"
+        elif "rename_existing" in cfg:
+            reason = "rename_existing"
+
+        if reason:
+            hidden.append({
+                "name": name,
+                "object": obj,
+                "reason": reason,
+            })
+            continue
+
+        group = _enhanced_macro_group(name)
+        item = {
+            "name": name,
+            "object": obj,
+            "group": group,
+        }
+
+        visible.append(item)
+        categories[group].append(item)
+
+    visible.sort(key=lambda item: item["name"].lower())
+    for items in categories.values():
+        items.sort(key=lambda item: item["name"].lower())
+
+    return {
+        "all": visible,
+        "categorized": categories,
+        "hidden": hidden,
+        "counts": {
+            "all": len(raw),
+            "visible": len(visible),
+            "hidden": len(hidden),
+        },
+    }
+
 
 @app.get("/api/macros")
 async def list_macros() -> dict:
@@ -7303,6 +7584,12 @@ async def plugin_api_gcode(req: _PluginGcode) -> dict:
     script = (req.script or "").strip()
     if not script:
         raise HTTPException(status_code=400, detail="empty script")
+
+    # ENHANCED_2_MACRO_PARAMS_V3
+    # Demo mode never contacts Moonraker, even with ?mock=0.
+    if MOCK_MODE:
+        return {"ok": True, "mock": True, "script": script}
+
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             r = await client.post(

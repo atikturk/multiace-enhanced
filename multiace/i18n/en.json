@@ -4,6 +4,24 @@
     "name": "English"
   },
   "ui": {
+    "enhanced_motion": {
+      "title": "Motion Control",
+      "home_all": "Home All",
+      "motors_off": "Motors Off",
+      "homed": "Homed",
+      "not_homed": "Home required",
+      "home_first": "Home the axis before jogging.",
+      "unavailable": "Motion control unavailable.",
+      "demo": "Demo: Motion simulated.",
+      "sent": "Motion command sent."
+    },
+    "enhanced_macro_params": {
+      "choose": "Select",
+      "optional": "Optional",
+      "run": "Run Macro",
+      "required": "Required parameter",
+      "invalid": "Invalid parameter"
+    },
     "enhanced_status": {
       "slot": "Slot",
       "printer": {
@@ -119,7 +137,28 @@
       "off": "Off",
       "queued": "Sent. The printer is busy (a filament swap can take minutes) and will run it afterwards."
     },
+    "enhanced_macros": {
+      "title": "Klipper Macros",
+      "available": "available macros",
+      "search": "Search macros...",
+      "expand": "Expand All",
+      "collapse": "Collapse All",
+      "loading": "Loading macros...",
+      "empty": "No macros in this group.",
+      "invalid": "Invalid macro name.",
+      "demo": "Demo: {name} selected. No command sent.",
+      "run_title": "Run macro",
+      "run_question": "This macro will run on the printer. Confirm?",
+      "run": "Run",
+      "sent": "{name} command sent.",
+      "multiace": "MultiACE Macros",
+      "print": "Print Macros",
+      "calibration": "Calibration",
+      "filament": "Filament Operations",
+      "other": "Other Macros"
+    },
     "tabs": {
+      "enhanced_macros": "Macros",
       "control": "Control",
       "print_hub": "Print Hub",
       "history": "History",

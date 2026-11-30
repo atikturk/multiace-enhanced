@@ -1,0 +1,1316 @@
+{
+  "all": [
+    {
+      "name": "ACEA__Switch_0",
+      "object": "gcode_macro ACEA__Switch_0",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEA__Switch_1",
+      "object": "gcode_macro ACEA__Switch_1",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEA__Switch_2",
+      "object": "gcode_macro ACEA__Switch_2",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEA__Switch_3",
+      "object": "gcode_macro ACEA__Switch_3",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEB__Load_0",
+      "object": "gcode_macro ACEB__Load_0",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEB__Load_1",
+      "object": "gcode_macro ACEB__Load_1",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEB__Load_2",
+      "object": "gcode_macro ACEB__Load_2",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEB__Load_3",
+      "object": "gcode_macro ACEB__Load_3",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Load_T0",
+      "object": "gcode_macro ACEC__Load_T0",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Load_T1",
+      "object": "gcode_macro ACEC__Load_T1",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Load_T2",
+      "object": "gcode_macro ACEC__Load_T2",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Load_T3",
+      "object": "gcode_macro ACEC__Load_T3",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Unload_All",
+      "object": "gcode_macro ACEC__Unload_All",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Unload_T0",
+      "object": "gcode_macro ACEC__Unload_T0",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Unload_T1",
+      "object": "gcode_macro ACEC__Unload_T1",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Unload_T2",
+      "object": "gcode_macro ACEC__Unload_T2",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEC__Unload_T3",
+      "object": "gcode_macro ACEC__Unload_T3",
+      "group": "multiace"
+    },
+    {
+      "name": "ACED__Dry_Start_0",
+      "object": "gcode_macro ACED__Dry_Start_0",
+      "group": "multiace"
+    },
+    {
+      "name": "ACED__Dry_Start_1",
+      "object": "gcode_macro ACED__Dry_Start_1",
+      "group": "multiace"
+    },
+    {
+      "name": "ACED__Dry_Start_2",
+      "object": "gcode_macro ACED__Dry_Start_2",
+      "group": "multiace"
+    },
+    {
+      "name": "ACED__Dry_Start_3",
+      "object": "gcode_macro ACED__Dry_Start_3",
+      "group": "multiace"
+    },
+    {
+      "name": "ACED__Dry_Stop",
+      "object": "gcode_macro ACED__Dry_Stop",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEF__Mode_Head",
+      "object": "gcode_macro ACEF__Mode_Head",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEF__Mode_Multi",
+      "object": "gcode_macro ACEF__Mode_Multi",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEF__Mode_Normal",
+      "object": "gcode_macro ACEF__Mode_Normal",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEG__List",
+      "object": "gcode_macro ACEG__List",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEG__Status",
+      "object": "gcode_macro ACEG__Status",
+      "group": "multiace"
+    },
+    {
+      "name": "ACEH__Update_Apply",
+      "object": "gcode_macro ACEH__Update_Apply",
+      "group": "multiace",
+      "source": "ace.cfg"
+    },
+    {
+      "name": "ACEH__Update_Check",
+      "object": "gcode_macro ACEH__Update_Check",
+      "group": "multiace",
+      "source": "ace.cfg"
+    },
+    {
+      "name": "ACE_LEAN_FLUSH",
+      "object": "gcode_macro ACE_LEAN_FLUSH",
+      "group": "multiace"
+    },
+    {
+      "name": "ACE_LEAN_WIPE",
+      "object": "gcode_macro ACE_LEAN_WIPE",
+      "group": "multiace"
+    },
+    {
+      "name": "AUTO_BED_MESH_CALIBRATE",
+      "object": "gcode_macro AUTO_BED_MESH_CALIBRATE",
+      "group": "calibration",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "AUTO_FEEDING",
+      "object": "gcode_macro AUTO_FEEDING",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "AUTO_FEEDING_BATCH",
+      "object": "gcode_macro AUTO_FEEDING_BATCH",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "AUTO_FEEDING_PREHEAT",
+      "object": "gcode_macro AUTO_FEEDING_PREHEAT",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "CONTROL_EXTRACT_ACTION",
+      "object": "gcode_macro CONTROL_EXTRACT_ACTION",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "CONTROL_EXTRUDE_ACTION",
+      "object": "gcode_macro CONTROL_EXTRUDE_ACTION",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE_ALL",
+      "object": "gcode_macro EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE_ALL",
+      "group": "calibration",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "FEEDING_RUNOUT_EVENT_HANDLE",
+      "object": "gcode_macro FEEDING_RUNOUT_EVENT_HANDLE",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "FEED_HANG_NEUTRAL",
+      "object": "gcode_macro FEED_HANG_NEUTRAL",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "FINELY_CLEAN_NOZZLE_STAGE_1",
+      "object": "gcode_macro FINELY_CLEAN_NOZZLE_STAGE_1",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "FINELY_CLEAN_NOZZLE_STAGE_2",
+      "object": "gcode_macro FINELY_CLEAN_NOZZLE_STAGE_2",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_CUTOFF_BASE_DISCARD",
+      "object": "gcode_macro INNER_CUTOFF_BASE_DISCARD",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_DETECT_NOZZLE_STAGE_1",
+      "object": "gcode_macro INNER_DETECT_NOZZLE_STAGE_1",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_DETECT_NOZZLE_STAGE_2",
+      "object": "gcode_macro INNER_DETECT_NOZZLE_STAGE_2",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_DISCARD_FILAMENT_BASE_DISCARD",
+      "object": "gcode_macro INNER_DISCARD_FILAMENT_BASE_DISCARD",
+      "group": "filament",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_FILAMENT_UNLOAD",
+      "object": "gcode_macro INNER_FILAMENT_UNLOAD",
+      "group": "filament",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_FLOW_CALIB_END_BASE_DISCARD",
+      "object": "gcode_macro INNER_FLOW_CALIB_END_BASE_DISCARD",
+      "group": "calibration",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_FLOW_MEASURE_END_BASE_DISCARD",
+      "object": "gcode_macro INNER_FLOW_MEASURE_END_BASE_DISCARD",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_FLUSH_FILAMENT",
+      "object": "gcode_macro INNER_FLUSH_FILAMENT",
+      "group": "filament",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_MANUAL_FEED_STAGE_CANCEL",
+      "object": "gcode_macro INNER_MANUAL_FEED_STAGE_CANCEL",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_MANUAL_FEED_STAGE_EXTRUDE",
+      "object": "gcode_macro INNER_MANUAL_FEED_STAGE_EXTRUDE",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_MANUAL_FEED_STAGE_FINISH",
+      "object": "gcode_macro INNER_MANUAL_FEED_STAGE_FINISH",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_MANUAL_FEED_STAGE_FLUSH",
+      "object": "gcode_macro INNER_MANUAL_FEED_STAGE_FLUSH",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_MANUAL_FEED_STAGE_PREPARE",
+      "object": "gcode_macro INNER_MANUAL_FEED_STAGE_PREPARE",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_PAUSE",
+      "object": "gcode_macro INNER_PAUSE",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_PREEXTRUDE_FILAMENT",
+      "object": "gcode_macro INNER_PREEXTRUDE_FILAMENT",
+      "group": "filament",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "INNER_RESUME",
+      "object": "gcode_macro INNER_RESUME",
+      "group": "print"
+    },
+    {
+      "name": "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD",
+      "object": "gcode_macro INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "M600",
+      "object": "gcode_macro M600",
+      "group": "filament",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "MANUAL_FEEDING",
+      "object": "gcode_macro MANUAL_FEEDING",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "MOVE_TO_DISCARD_FILAMENT_POSITION",
+      "object": "gcode_macro MOVE_TO_DISCARD_FILAMENT_POSITION",
+      "group": "filament",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "PRINT_END",
+      "object": "gcode_macro PRINT_END",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "PRINT_PRESTART_CHECK",
+      "object": "gcode_macro PRINT_PRESTART_CHECK",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "PRINT_START",
+      "object": "gcode_macro PRINT_START",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "ROUGHLY_CLEAN_NOZZLE",
+      "object": "gcode_macro ROUGHLY_CLEAN_NOZZLE",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD",
+      "object": "gcode_macro ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SENSORLESS_HOME_X",
+      "object": "gcode_macro SENSORLESS_HOME_X",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SENSORLESS_HOME_Y",
+      "object": "gcode_macro SENSORLESS_HOME_Y",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SENSORLESS_HOME_Z",
+      "object": "gcode_macro SENSORLESS_HOME_Z",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SET_ACE_MODE",
+      "object": "gcode_macro SET_ACE_MODE",
+      "group": "multiace"
+    },
+    {
+      "name": "SET_PAUSE_AT_LAYER",
+      "object": "gcode_macro SET_PAUSE_AT_LAYER",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SET_PAUSE_NEXT_LAYER",
+      "object": "gcode_macro SET_PAUSE_NEXT_LAYER",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SHAKE_Z",
+      "object": "gcode_macro SHAKE_Z",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_AUTO_FEED",
+      "object": "gcode_macro SM_PRINT_AUTO_FEED",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_CHECK_SWITCH_EXTRUDER",
+      "object": "gcode_macro SM_PRINT_CHECK_SWITCH_EXTRUDER",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_END_AUTO_UNLOAD_FILAMENT",
+      "object": "gcode_macro SM_PRINT_END_AUTO_UNLOAD_FILAMENT",
+      "group": "filament",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_EXTRUDER_PREHEAT",
+      "object": "gcode_macro SM_PRINT_EXTRUDER_PREHEAT",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_START_LINE",
+      "object": "gcode_macro SM_PRINT_START_LINE",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_START_LINE_EXTRUDER_0",
+      "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_0",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_START_LINE_EXTRUDER_1",
+      "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_1",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_START_LINE_EXTRUDER_2",
+      "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_2",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "SM_PRINT_START_LINE_EXTRUDER_3",
+      "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_3",
+      "group": "print",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T10",
+      "object": "gcode_macro T10",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T11",
+      "object": "gcode_macro T11",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T12",
+      "object": "gcode_macro T12",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T13",
+      "object": "gcode_macro T13",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T14",
+      "object": "gcode_macro T14",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T15",
+      "object": "gcode_macro T15",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T16",
+      "object": "gcode_macro T16",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T17",
+      "object": "gcode_macro T17",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T18",
+      "object": "gcode_macro T18",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T19",
+      "object": "gcode_macro T19",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T20",
+      "object": "gcode_macro T20",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T21",
+      "object": "gcode_macro T21",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T22",
+      "object": "gcode_macro T22",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T23",
+      "object": "gcode_macro T23",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T24",
+      "object": "gcode_macro T24",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T25",
+      "object": "gcode_macro T25",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T26",
+      "object": "gcode_macro T26",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T27",
+      "object": "gcode_macro T27",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T28",
+      "object": "gcode_macro T28",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T29",
+      "object": "gcode_macro T29",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T30",
+      "object": "gcode_macro T30",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T31",
+      "object": "gcode_macro T31",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T4",
+      "object": "gcode_macro T4",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T5",
+      "object": "gcode_macro T5",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T6",
+      "object": "gcode_macro T6",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T7",
+      "object": "gcode_macro T7",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T8",
+      "object": "gcode_macro T8",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "T9",
+      "object": "gcode_macro T9",
+      "group": "other",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "XYZ_OFFSET_CALIBRATE",
+      "object": "gcode_macro XYZ_OFFSET_CALIBRATE",
+      "group": "calibration",
+      "source": "screenshot_reference"
+    },
+    {
+      "name": "XYZ_OFFSET_CALIBRATE_ALL",
+      "object": "gcode_macro XYZ_OFFSET_CALIBRATE_ALL",
+      "group": "calibration",
+      "source": "screenshot_reference"
+    }
+  ],
+  "categorized": {
+    "multiace": [
+      {
+        "name": "ACEA__Switch_0",
+        "object": "gcode_macro ACEA__Switch_0",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEA__Switch_1",
+        "object": "gcode_macro ACEA__Switch_1",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEA__Switch_2",
+        "object": "gcode_macro ACEA__Switch_2",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEA__Switch_3",
+        "object": "gcode_macro ACEA__Switch_3",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEB__Load_0",
+        "object": "gcode_macro ACEB__Load_0",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEB__Load_1",
+        "object": "gcode_macro ACEB__Load_1",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEB__Load_2",
+        "object": "gcode_macro ACEB__Load_2",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEB__Load_3",
+        "object": "gcode_macro ACEB__Load_3",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Load_T0",
+        "object": "gcode_macro ACEC__Load_T0",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Load_T1",
+        "object": "gcode_macro ACEC__Load_T1",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Load_T2",
+        "object": "gcode_macro ACEC__Load_T2",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Load_T3",
+        "object": "gcode_macro ACEC__Load_T3",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Unload_All",
+        "object": "gcode_macro ACEC__Unload_All",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Unload_T0",
+        "object": "gcode_macro ACEC__Unload_T0",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Unload_T1",
+        "object": "gcode_macro ACEC__Unload_T1",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Unload_T2",
+        "object": "gcode_macro ACEC__Unload_T2",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEC__Unload_T3",
+        "object": "gcode_macro ACEC__Unload_T3",
+        "group": "multiace"
+      },
+      {
+        "name": "ACED__Dry_Start_0",
+        "object": "gcode_macro ACED__Dry_Start_0",
+        "group": "multiace"
+      },
+      {
+        "name": "ACED__Dry_Start_1",
+        "object": "gcode_macro ACED__Dry_Start_1",
+        "group": "multiace"
+      },
+      {
+        "name": "ACED__Dry_Start_2",
+        "object": "gcode_macro ACED__Dry_Start_2",
+        "group": "multiace"
+      },
+      {
+        "name": "ACED__Dry_Start_3",
+        "object": "gcode_macro ACED__Dry_Start_3",
+        "group": "multiace"
+      },
+      {
+        "name": "ACED__Dry_Stop",
+        "object": "gcode_macro ACED__Dry_Stop",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEF__Mode_Head",
+        "object": "gcode_macro ACEF__Mode_Head",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEF__Mode_Multi",
+        "object": "gcode_macro ACEF__Mode_Multi",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEF__Mode_Normal",
+        "object": "gcode_macro ACEF__Mode_Normal",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEG__List",
+        "object": "gcode_macro ACEG__List",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEG__Status",
+        "object": "gcode_macro ACEG__Status",
+        "group": "multiace"
+      },
+      {
+        "name": "ACEH__Update_Apply",
+        "object": "gcode_macro ACEH__Update_Apply",
+        "group": "multiace",
+        "source": "ace.cfg"
+      },
+      {
+        "name": "ACEH__Update_Check",
+        "object": "gcode_macro ACEH__Update_Check",
+        "group": "multiace",
+        "source": "ace.cfg"
+      },
+      {
+        "name": "ACE_LEAN_FLUSH",
+        "object": "gcode_macro ACE_LEAN_FLUSH",
+        "group": "multiace"
+      },
+      {
+        "name": "ACE_LEAN_WIPE",
+        "object": "gcode_macro ACE_LEAN_WIPE",
+        "group": "multiace"
+      },
+      {
+        "name": "SET_ACE_MODE",
+        "object": "gcode_macro SET_ACE_MODE",
+        "group": "multiace"
+      }
+    ],
+    "print": [
+      {
+        "name": "INNER_MANUAL_FEED_STAGE_CANCEL",
+        "object": "gcode_macro INNER_MANUAL_FEED_STAGE_CANCEL",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_PAUSE",
+        "object": "gcode_macro INNER_PAUSE",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_RESUME",
+        "object": "gcode_macro INNER_RESUME",
+        "group": "print"
+      },
+      {
+        "name": "PRINT_END",
+        "object": "gcode_macro PRINT_END",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "PRINT_PRESTART_CHECK",
+        "object": "gcode_macro PRINT_PRESTART_CHECK",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "PRINT_START",
+        "object": "gcode_macro PRINT_START",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SET_PAUSE_AT_LAYER",
+        "object": "gcode_macro SET_PAUSE_AT_LAYER",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SET_PAUSE_NEXT_LAYER",
+        "object": "gcode_macro SET_PAUSE_NEXT_LAYER",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_AUTO_FEED",
+        "object": "gcode_macro SM_PRINT_AUTO_FEED",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_CHECK_SWITCH_EXTRUDER",
+        "object": "gcode_macro SM_PRINT_CHECK_SWITCH_EXTRUDER",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_EXTRUDER_PREHEAT",
+        "object": "gcode_macro SM_PRINT_EXTRUDER_PREHEAT",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_START_LINE",
+        "object": "gcode_macro SM_PRINT_START_LINE",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_START_LINE_EXTRUDER_0",
+        "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_0",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_START_LINE_EXTRUDER_1",
+        "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_1",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_START_LINE_EXTRUDER_2",
+        "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_2",
+        "group": "print",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_START_LINE_EXTRUDER_3",
+        "object": "gcode_macro SM_PRINT_START_LINE_EXTRUDER_3",
+        "group": "print",
+        "source": "screenshot_reference"
+      }
+    ],
+    "calibration": [
+      {
+        "name": "AUTO_BED_MESH_CALIBRATE",
+        "object": "gcode_macro AUTO_BED_MESH_CALIBRATE",
+        "group": "calibration",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE_ALL",
+        "object": "gcode_macro EXTRUDER_OFFSET_ACTION_PROBE_CALIBRATE_ALL",
+        "group": "calibration",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_FLOW_CALIB_END_BASE_DISCARD",
+        "object": "gcode_macro INNER_FLOW_CALIB_END_BASE_DISCARD",
+        "group": "calibration",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "XYZ_OFFSET_CALIBRATE",
+        "object": "gcode_macro XYZ_OFFSET_CALIBRATE",
+        "group": "calibration",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "XYZ_OFFSET_CALIBRATE_ALL",
+        "object": "gcode_macro XYZ_OFFSET_CALIBRATE_ALL",
+        "group": "calibration",
+        "source": "screenshot_reference"
+      }
+    ],
+    "filament": [
+      {
+        "name": "INNER_DISCARD_FILAMENT_BASE_DISCARD",
+        "object": "gcode_macro INNER_DISCARD_FILAMENT_BASE_DISCARD",
+        "group": "filament",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_FILAMENT_UNLOAD",
+        "object": "gcode_macro INNER_FILAMENT_UNLOAD",
+        "group": "filament",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_FLUSH_FILAMENT",
+        "object": "gcode_macro INNER_FLUSH_FILAMENT",
+        "group": "filament",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_PREEXTRUDE_FILAMENT",
+        "object": "gcode_macro INNER_PREEXTRUDE_FILAMENT",
+        "group": "filament",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "M600",
+        "object": "gcode_macro M600",
+        "group": "filament",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "MOVE_TO_DISCARD_FILAMENT_POSITION",
+        "object": "gcode_macro MOVE_TO_DISCARD_FILAMENT_POSITION",
+        "group": "filament",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SM_PRINT_END_AUTO_UNLOAD_FILAMENT",
+        "object": "gcode_macro SM_PRINT_END_AUTO_UNLOAD_FILAMENT",
+        "group": "filament",
+        "source": "screenshot_reference"
+      }
+    ],
+    "other": [
+      {
+        "name": "AUTO_FEEDING",
+        "object": "gcode_macro AUTO_FEEDING",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "AUTO_FEEDING_BATCH",
+        "object": "gcode_macro AUTO_FEEDING_BATCH",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "AUTO_FEEDING_PREHEAT",
+        "object": "gcode_macro AUTO_FEEDING_PREHEAT",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "CONTROL_EXTRACT_ACTION",
+        "object": "gcode_macro CONTROL_EXTRACT_ACTION",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "CONTROL_EXTRUDE_ACTION",
+        "object": "gcode_macro CONTROL_EXTRUDE_ACTION",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "FEEDING_RUNOUT_EVENT_HANDLE",
+        "object": "gcode_macro FEEDING_RUNOUT_EVENT_HANDLE",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "FEED_HANG_NEUTRAL",
+        "object": "gcode_macro FEED_HANG_NEUTRAL",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "FINELY_CLEAN_NOZZLE_STAGE_1",
+        "object": "gcode_macro FINELY_CLEAN_NOZZLE_STAGE_1",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "FINELY_CLEAN_NOZZLE_STAGE_2",
+        "object": "gcode_macro FINELY_CLEAN_NOZZLE_STAGE_2",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_CUTOFF_BASE_DISCARD",
+        "object": "gcode_macro INNER_CUTOFF_BASE_DISCARD",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_DETECT_NOZZLE_STAGE_1",
+        "object": "gcode_macro INNER_DETECT_NOZZLE_STAGE_1",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_DETECT_NOZZLE_STAGE_2",
+        "object": "gcode_macro INNER_DETECT_NOZZLE_STAGE_2",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_FLOW_MEASURE_END_BASE_DISCARD",
+        "object": "gcode_macro INNER_FLOW_MEASURE_END_BASE_DISCARD",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_MANUAL_FEED_STAGE_EXTRUDE",
+        "object": "gcode_macro INNER_MANUAL_FEED_STAGE_EXTRUDE",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_MANUAL_FEED_STAGE_FINISH",
+        "object": "gcode_macro INNER_MANUAL_FEED_STAGE_FINISH",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_MANUAL_FEED_STAGE_FLUSH",
+        "object": "gcode_macro INNER_MANUAL_FEED_STAGE_FLUSH",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_MANUAL_FEED_STAGE_PREPARE",
+        "object": "gcode_macro INNER_MANUAL_FEED_STAGE_PREPARE",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD",
+        "object": "gcode_macro INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "MANUAL_FEEDING",
+        "object": "gcode_macro MANUAL_FEEDING",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "ROUGHLY_CLEAN_NOZZLE",
+        "object": "gcode_macro ROUGHLY_CLEAN_NOZZLE",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD",
+        "object": "gcode_macro ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SENSORLESS_HOME_X",
+        "object": "gcode_macro SENSORLESS_HOME_X",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SENSORLESS_HOME_Y",
+        "object": "gcode_macro SENSORLESS_HOME_Y",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SENSORLESS_HOME_Z",
+        "object": "gcode_macro SENSORLESS_HOME_Z",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "SHAKE_Z",
+        "object": "gcode_macro SHAKE_Z",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T10",
+        "object": "gcode_macro T10",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T11",
+        "object": "gcode_macro T11",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T12",
+        "object": "gcode_macro T12",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T13",
+        "object": "gcode_macro T13",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T14",
+        "object": "gcode_macro T14",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T15",
+        "object": "gcode_macro T15",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T16",
+        "object": "gcode_macro T16",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T17",
+        "object": "gcode_macro T17",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T18",
+        "object": "gcode_macro T18",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T19",
+        "object": "gcode_macro T19",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T20",
+        "object": "gcode_macro T20",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T21",
+        "object": "gcode_macro T21",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T22",
+        "object": "gcode_macro T22",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T23",
+        "object": "gcode_macro T23",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T24",
+        "object": "gcode_macro T24",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T25",
+        "object": "gcode_macro T25",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T26",
+        "object": "gcode_macro T26",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T27",
+        "object": "gcode_macro T27",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T28",
+        "object": "gcode_macro T28",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T29",
+        "object": "gcode_macro T29",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T30",
+        "object": "gcode_macro T30",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T31",
+        "object": "gcode_macro T31",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T4",
+        "object": "gcode_macro T4",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T5",
+        "object": "gcode_macro T5",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T6",
+        "object": "gcode_macro T6",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T7",
+        "object": "gcode_macro T7",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T8",
+        "object": "gcode_macro T8",
+        "group": "other",
+        "source": "screenshot_reference"
+      },
+      {
+        "name": "T9",
+        "object": "gcode_macro T9",
+        "group": "other",
+        "source": "screenshot_reference"
+      }
+    ]
+  },
+  "hidden": [],
+  "counts": {
+    "all": 113,
+    "visible": 113,
+    "hidden": 0
+  }
+}

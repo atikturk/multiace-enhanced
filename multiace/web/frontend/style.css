@@ -3708,3 +3708,118 @@ main.main-control-wide .control-tab > .temperature-panel {
         grid-row: 4;
     }
 }
+
+
+/* ENHANCED_2_MACROS_TAB_V1 */
+.enhanced-macros-tab {
+  width:100%;
+  max-width:1440px;
+  margin:0 auto;
+  padding:18px 0 32px;
+  box-sizing:border-box;
+}
+.em-head {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:14px;
+  margin-bottom:16px;
+}
+.em-head h2 {
+  margin:0 0 4px;
+  font-size:18px;
+}
+.em-actions {
+  display:flex;
+  gap:8px;
+  align-items:center;
+  flex-wrap:wrap;
+}
+.em-actions input {
+  min-width:170px;
+  padding:8px 10px;
+  border:1px solid var(--border);
+  border-radius:4px;
+  background:var(--bg);
+  color:var(--fg);
+}
+.em-actions button {
+  padding:8px 12px;
+  border:1px solid var(--border);
+  border-radius:4px;
+  background:var(--card);
+  color:var(--fg);
+  cursor:pointer;
+}
+.em-group {
+  margin-bottom:12px;
+  border:1px solid var(--border);
+  background:var(--card);
+}
+.em-group-header {
+  width:100%;
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  text-align:left;
+  padding:14px 16px;
+  background:var(--card);
+  color:var(--fg);
+  border:0;
+  font-size:14px;
+  font-weight:600;
+  cursor:pointer;
+}
+.em-group-header:hover {
+  background:rgba(127,127,127,.08);
+}
+.em-count {
+  border:1px solid var(--border);
+  padding:2px 9px;
+  border-radius:12px;
+  font-size:12px;
+  font-weight:400;
+}
+.em-grid {
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(170px,1fr));
+  gap:10px;
+  padding:14px;
+  border-top:1px solid var(--border);
+}
+.em-macro {
+  min-width:0;
+  overflow-wrap:anywhere;
+  padding:11px 12px;
+  border:1px solid var(--border);
+  border-radius:4px;
+  background:var(--bg);
+  color:var(--fg);
+  font-size:12px;
+  text-align:center;
+  cursor:pointer;
+}
+.em-macro:hover:not(:disabled) {
+  border-color:var(--accent);
+  color:var(--accent);
+}
+.em-macro:disabled {
+  opacity:.5;
+  cursor:wait;
+}
+.em-empty {
+  grid-column:1/-1;
+  margin:0;
+}
+.em-notice {
+  padding:10px 12px;
+  border-left:3px solid var(--accent);
+  background:var(--card);
+}
+@media (max-width:600px) {
+  .enhanced-macros-tab {padding:12px 0;}
+  .em-actions {width:100%;}
+  .em-actions input {width:100%;}
+  .em-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
