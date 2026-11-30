@@ -160,7 +160,12 @@
             <!-- Spool seen from the side: two flanges, the filament colour
                  as the core. Reads at a glance far better than a colour
                  chip, which is the one thing the AFC card does really well. -->
-            <span v-if="uiTheme === 'new'" class="nt-spool nt-spool-panel"><i></i><span class="nt-core"><span class="nt-fill"
+            <span v-if="uiTheme === 'new'" class="nt-spool nt-spool-panel" :class="{
+    'e2-spool-loading': slot.state === 'loading'
+      || panelSlotOp(panelAce.idx, slot.idx) === 'loading',
+    'e2-spool-unloading': slot.state === 'unloading'
+      || panelSlotOp(panelAce.idx, slot.idx) === 'unloading'
+  }"><i></i><span class="nt-core"><span class="nt-fill"
                   :style="{'--p': slotGaugePct(panelAce.idx, slot), '--c': gaugeColor(slot.color)}"></span></span><i></i></span>
             <svg v-else class="panel-spool" viewBox="0 0 24 34" aria-hidden="true">
               <rect x="0.5" y="1" width="6" height="32" rx="2.5"
@@ -513,7 +518,12 @@
                   <span v-if="uiTheme === 'new'" class="nt-slot-img">
                     <span class="nt-slot-n">S{{ dispIdx(slot.idx) }}</span>
                     <span class="nt-slot-pct" v-if="slotGaugeLabel(ace.idx, slot)">{{ slotGaugeLabel(ace.idx, slot) }}</span>
-                    <span class="nt-spool"><i></i><span class="nt-core"><span class="nt-fill"
+                    <span class="nt-spool" :class="{
+    'e2-spool-loading': slot.state === 'loading'
+      || panelSlotOp(ace.idx, slot.idx) === 'loading',
+    'e2-spool-unloading': slot.state === 'unloading'
+      || panelSlotOp(ace.idx, slot.idx) === 'unloading'
+  }"><i></i><span class="nt-core"><span class="nt-fill"
                           :style="{'--p': slotGaugePct(ace.idx, slot), '--c': gaugeColor(slot.color)}"></span></span><i></i></span>
                   </span>
                   <span class="slot-num">{{ dispIdx(slot.idx) }}</span>
@@ -3846,6 +3856,29 @@ reboot</pre>
       <!-- picker-form: own column widths. The page's 200px label column eats
            most of a 500px dialog, which left the controls narrow and pushed
            to the right edge. -->
+
+      <!-- ENHANCED_2_SPOOL_MENU_V1 -->
+      <div v-if="uiTheme === 'new' && picker.head == null"
+           class="e2-picker-quick">
+        <div class="e2-picker-connection">
+          <span>{{ t('ui.dashboard.toolheads') }}</span>
+          <strong v-if="panelSlotHeadLoaded(picker.ace, picker.slot) !== null">
+            T{{ dispIdx(panelSlotHeadLoaded(picker.ace, picker.slot)) }}
+          </strong>
+          <strong v-else>—</strong>
+        </div>
+        <button v-if="panelSlotHeadLoaded(picker.ace, picker.slot) !== null
+                       && !needsReload(picker.ace, picker.slot)"
+                type="button"
+                class="e2-picker-unload"
+                :disabled="isPrinting || !!panelSlotOp(picker.ace, picker.slot)"
+                :title="isPrinting
+                  ? t('ui.dashboard.blocked_printing')
+                  : t('ui.dashboard.unload')"
+                @click="unloadHead(panelSlotHeadLoaded(picker.ace, picker.slot))">
+          {{ t('ui.dashboard.unload') }}
+        </button>
+      </div>
       <div class="config-form picker-form">
         <div class="config-row">
           <label>{{ t('ui.dialog.picker_material') }}</label>
@@ -4054,7 +4087,7 @@ reboot</pre>
         <button class="nt-cancel" @click="closePicker">{{ t('ui.common.cancel') }}</button>
         <button @click="savePicker(false)" class="primary nt-main">{{ t('ui.dialog.picker_save') }}</button>
         <button v-if="picker.head === null || picker.head === undefined" class="nt-second"
-                @click="savePicker(true)" :disabled="isToolheadOccupied(picker.ace, picker.slot) || ((picker.head === null || picker.head === undefined) && slotHeadHasNoAce(picker.slot))">{{ t('ui.dialog.picker_load_after') }}</button>
+                @click="savePicker(true)" :disabled="isPrinting || slotIsEmpty(picker.ace, picker.slot) || isToolheadOccupied(picker.ace, picker.slot) || ((picker.head === null || picker.head === undefined) && slotHeadHasNoAce(picker.slot))">{{ t('ui.dialog.picker_load_after') }}</button>
         <!-- Write the picked identity onto the physical tag as OpenSpool.
              Slot target only (a head has no ACE tag); needs ACE2-Open firmware and
              a spool at the gate. -->

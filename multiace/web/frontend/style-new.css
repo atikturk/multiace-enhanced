@@ -2459,3 +2459,107 @@ html[data-theme="new"]
     stroke-linejoin: round;
     stroke-linecap: round;
 }
+
+
+/* ENHANCED_2_SPOOL_ROTATION_V2 */
+
+/* Makara yan destekleri sabit, filament sarımları hareketli. */
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill,
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill {
+    background-size: 12px 100%, 12px 100%, 100% 100%;
+    background-repeat: repeat-x, repeat-x, no-repeat;
+    will-change: background-position;
+}
+
+/* Yükleme */
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill {
+    animation: e2-spool-forward 1.6s linear infinite;
+}
+
+/* Boşaltma */
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill {
+    animation: e2-spool-reverse 1.6s linear infinite;
+}
+
+@keyframes e2-spool-forward {
+    from { background-position: 0 0, 0 0, 0 0; }
+    to   { background-position: 36px 0, 36px 0, 0 0; }
+}
+
+@keyframes e2-spool-reverse {
+    from { background-position: 0 0, 0 0, 0 0; }
+    to   { background-position: -36px 0, -36px 0, 0 0; }
+}
+
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill,
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill {
+    filter: brightness(1.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"]
+    .nt-spool.e2-spool-loading .nt-fill,
+    html[data-theme="new"]
+    .nt-spool.e2-spool-unloading .nt-fill {
+        animation: none !important;
+        will-change: auto;
+    }
+}
+
+
+/* ENHANCED_2_SPOOL_MENU_V1 */
+html[data-theme="new"] .nt-picker .e2-picker-quick {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    min-height: 50px;
+    padding: 9px 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(116, 144, 157, .055);
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-connection {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-connection span {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-connection strong {
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-unload {
+    border: 1px solid var(--nt-danger-fg);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--nt-danger-fg);
+    padding: 7px 16px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-unload:hover:not(:disabled) {
+    background: var(--nt-danger);
+    color: var(--nt-on-color);
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-unload:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+}
