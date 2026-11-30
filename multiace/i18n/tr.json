@@ -417,6 +417,7 @@
       "update_done": "Güncelleme kuruldu - Klipper yeniden başlatıldı.",
       "update_failed": "Güncelleme başarısız",
       "update_intro": "En son multiACE sürümünü indirir ve kurar.",
+      "update_policy_pending": "Güvenli güncelleme kurulumu hazırlanıyor. Otomatik yedekleme ve geri alma doğrulanana kadar güncelleme uygulanamaz. Mevcut sürüm kontrolü yalnızca bilgilendirme amaçlıdır.",
       "update_latest": "Mevcut",
       "update_not_checked": "henüz kontrol edilmedi",
       "update_title": "multiACE güncellemeleri",

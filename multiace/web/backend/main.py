@@ -2288,35 +2288,44 @@ def _read_display_index_base() -> int:
 # Former shipped [ace] update_url_base (static mirror), read as unset.
 _LEGACY_UPDATE_URL_BASE = "https://postapocalyptic-diy.com/software/updates"
 
+# Enhanced 2.0 update policy: own releases only for future installs.
+# Upstream is informational. Applying is blocked until verified
+# backup and rollback are implemented and tested.
+_ENHANCED_UPDATE_REPO = "atikturk/multiace-enhanced"
+_ENHANCED_UPSTREAM_REPO = "decay71/multiACE"
+_ENHANCED_UPDATE_APPLY_READY = False
+
 
 def _read_update_cfg() -> dict[str, str]:
-    """Pull update_repo, update_prerelease and update_url_base from
-    ace.cfg so the Web backend uses the same source as the gcode
-    ACE_UPDATE_* commands. Falls back to defaults if the cfg isn't
-    parseable or keys are missing."""
-    repo = "decay71/multiACE"
+    """Enhanced update policy: fixed release source.
+
+    Only the prerelease preference is read from ace.cfg.
+    Repository and mirror overrides are deliberately ignored.
+    """
     prerelease = "0"
-    url_base = ""
+
     try:
-        text = Path(_resolve_cfg_path()).read_text(encoding="utf-8")
-        main, _per_ace = _extract_params(text)
-        if "update_repo" in main and main["update_repo"]:
-            repo = main["update_repo"]
-        v = main.get("update_prerelease", "").strip().lower()
-        if v in ("true", "1", "yes", "on"):
+        cfg_text = Path(
+            _resolve_cfg_path()
+        ).read_text(encoding="utf-8")
+
+        main, _per_ace = _extract_params(cfg_text)
+
+        value = str(
+            main.get("update_prerelease", "")
+        ).strip().lower()
+
+        if value in ("true", "1", "yes", "on"):
             prerelease = "1"
-        if "update_url_base" in main and main["update_url_base"]:
-            url_base = main["update_url_base"].strip()
-        # The old shipped static mirror counts as unset: updates come from
-        # GitHub without anyone editing ace.cfg (same rule as ace.py).
-        if url_base.rstrip("/").lower() == _LEGACY_UPDATE_URL_BASE:
-            url_base = ""
+
     except Exception:
+        # A missing or malformed config cannot redirect the source.
         pass
+
     return {
-        "MULTIACE_UPDATE_REPO":      repo,
+        "MULTIACE_UPDATE_REPO": _ENHANCED_UPDATE_REPO,
         "MULTIACE_UPDATE_PRERELEASE": prerelease,
-        "MULTIACE_UPDATE_URL_BASE":  url_base,
+        "MULTIACE_UPDATE_URL_BASE": "",
     }
 
 async def _run_update_script(args: list[str], timeout: float) -> dict:
@@ -2468,6 +2477,13 @@ async def update_status() -> dict:
     return {
         "managed": MULTIACE_MANAGED,
         "owner": "platform" if MULTIACE_MANAGED else "multiACE",
+        "enhanced_repo": _ENHANCED_UPDATE_REPO,
+        "upstream_repo": _ENHANCED_UPSTREAM_REPO,
+        "apply_ready": _ENHANCED_UPDATE_APPLY_READY,
+        "apply_block_reason": (
+            "" if _ENHANCED_UPDATE_APPLY_READY
+            else "verified_backup_and_rollback_pending"
+        ),
     }
 
 @app.post("/api/update/apply")
@@ -2477,6 +2493,13 @@ async def update_apply(force: bool = False) -> dict:
         raise HTTPException(
             status_code=409,
             detail="multiACE updates are managed by the platform.",
+        )
+
+    if not _ENHANCED_UPDATE_APPLY_READY:
+        raise HTTPException(
+            status_code=409,
+            detail="Enhanced update apply blocked: verified backup and "
+                   "rollback are not ready.",
         )
 
     if not _DEBUG_FLAG_PATH.exists():

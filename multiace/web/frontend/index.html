@@ -3704,6 +3704,9 @@
         {{ t('ui.config.update_managed') }}
       </p>
       <div class="update-card" v-else>
+        <p v-if="!updateState.applyReady" class="muted small">
+          {{ t('ui.config.update_policy_pending') }}
+        </p>
         <div class="update-row debug-row"
              :class="debugState.enabled ? 'debug-on' : 'debug-off'">
           <span>
@@ -3738,7 +3741,7 @@ reboot</pre>
                : t('ui.config.update_check_btn') }}
           </button>
           <button @click="updateApply()"
-                  :disabled="updateState.busy || !debugState.enabled"
+                  :disabled="updateState.busy || !debugState.enabled || !updateState.applyReady"
                   :title="!debugState.enabled
                           ? t('ui.config.debug_apply_locked_tip')
                           : ''"

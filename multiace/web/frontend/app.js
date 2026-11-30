@@ -7036,6 +7036,7 @@ createApp({
       latest: "",
       statusText: "",
       canApply: false,
+      applyReady: false,
       managed: false,
       busy: null,
       log: "",
@@ -7057,7 +7058,11 @@ createApp({
       try {
         const r = await fetch(`${API}/update/status`);
         const j = await r.json();
-        if (r.ok) updateState.managed = !!j.managed;
+        if (r.ok) {
+          updateState.managed = !!j.managed;
+          updateState.applyReady = j.apply_ready === true;
+          if (!updateState.applyReady) updateState.canApply = false;
+        }
       } catch (e) {
       }
     }
@@ -7116,7 +7121,7 @@ createApp({
       }
       updateState.current = cur || updateState.current;
       updateState.latest = lat || updateState.latest;
-      updateState.canApply = canApply;
+      updateState.canApply = canApply && updateState.applyReady;
       updateState.statusText = statusText;
       updateState.log = r.stdout || "";
     }
@@ -7136,7 +7141,7 @@ createApp({
       }
     }
     async function updateApply() {
-      if (updateState.busy) return;
+      if (updateState.busy || !updateState.applyReady) return;
       confirm({
         title: t("ui.config.update_apply_title"),
         message: tHtml("ui.config.update_apply_msg", {

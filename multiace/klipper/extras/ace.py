@@ -1512,16 +1512,14 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self._v2_assist_confirm_time = config.getfloat(
             'v2_assist_confirm_time', 0.5, minval=0.0, maxval=5.0)
 
-        self._update_repo = config.get('update_repo', 'decay71/multiACE').strip()
+        # Keep legacy cfg reads for compatibility and golden tests.
+        # Their values are deliberately discarded: they cannot redirect
+        # the Enhanced release source.
+        config.get('update_repo', 'decay71/multiACE')
+        self._update_repo = 'atikturk/multiace-enhanced'
         self._update_prerelease = config.getboolean('update_prerelease', False)
-
-        # Online updates come from the GitHub releases. The old shipped
-        # static mirror is treated as unset, so existing configs follow
-        # without an edit; any other URL is a deliberate mirror and kept.
-        self._update_url_base = config.get('update_url_base', '').strip()
-        if (self._update_url_base.rstrip('/').lower()
-                == LEGACY_UPDATE_URL_BASE):
-            self._update_url_base = ''
+        config.get('update_url_base', '')
+        self._update_url_base = ''
 
         self._feed_assist_index = -1
         self._request_id = 0
@@ -2326,8 +2324,7 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
             desc='[multiACE] Check GitHub for a newer release (no install)')
         self.gcode.register_command(
             'ACE_UPDATE_APPLY', self.cmd_ACE_UPDATE_APPLY,
-            desc='[multiACE] Download + install the latest release. '
-                 'Optional FORCE=1 reinstalls even if already on latest.')
+            desc='[multiACE Enhanced] Update installation currently disabled.')
 
         self.gcode.register_command(
             'ACE_LOAD_HEAD', self.cmd_ACE_LOAD_HEAD,
@@ -23179,11 +23176,10 @@ class MultiAce(DisplayMixin, SpoolMixin, SwapMixin, SettingsMixin,
         self._run_update_script(gcmd, ['check'], timeout=30)
 
     def cmd_ACE_UPDATE_APPLY(self, gcmd):
-        force = gcmd.get_int('FORCE', 0)
-        sub = ['apply']
-        if force:
-            sub.append('--force')
-        self._run_update_script(gcmd, sub, timeout=600)
+        # Fail closed before parsing FORCE or invoking any updater.
+        raise gcmd.error(
+            '[multiACE Enhanced] Online Update installation is disabled '
+            'until verified recovery and service integration are ready.')
 
     def _no_mmu_line(self):
         """The reply when no MMU is connected. In normal mode detection is

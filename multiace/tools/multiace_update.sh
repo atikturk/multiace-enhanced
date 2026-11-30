@@ -22,18 +22,14 @@ if [ "${MULTIACE_MANAGED:-0}" = "1" ] || \
     exit 2
 fi
 
-REPO="${MULTIACE_UPDATE_REPO:-decay71/multiACE}"
-STATIC_BASE="${MULTIACE_UPDATE_URL_BASE:-}"
+# Enhanced release source is fixed.
+# Legacy repository and mirror settings cannot redirect updates.
+REPO="atikturk/multiace-enhanced"
+UPSTREAM_REPO="decay71/multiACE"
+STATIC_BASE=""
 USE_STATIC=0
-if [ -n "$STATIC_BASE" ]; then
-    USE_STATIC=1
-    STATIC_BASE="${STATIC_BASE%/}"
-    if [ "${MULTIACE_UPDATE_PRERELEASE:-0}" = "1" ]; then
-        STATIC_INDEX_URL="$STATIC_BASE/beta.txt"
-    else
-        STATIC_INDEX_URL="$STATIC_BASE/latest.txt"
-    fi
-elif [ "${MULTIACE_UPDATE_PRERELEASE:-0}" = "1" ]; then
+
+if [ "${MULTIACE_UPDATE_PRERELEASE:-0}" = "1" ]; then
     API="https://api.github.com/repos/$REPO/releases"
 else
     API="https://api.github.com/repos/$REPO/releases/latest"
@@ -227,6 +223,28 @@ cmd_check() {
     fi
     return 0
 }
+cmd_upstream_check() {
+    # Upstream is informational only; never supplies install assets.
+    upstream_api="https://api.github.com/repos/$UPSTREAM_REPO/releases/latest"
+    upstream_json="$(fetch_url "$upstream_api")" || return 1
+    upstream_tag="$(printf '%s\n' "$upstream_json" | json_field tag_name)"
+    upstream_published="$(printf '%s\n' "$upstream_json" | json_field published_at)"
+
+    if [ -z "$upstream_tag" ]; then
+        echo "ERROR: upstream release information unavailable" >&2
+        return 1
+    fi
+
+    printf 'STATUS: upstream_repo=%s upstream_latest=%s published=%s informational_only=1\n' \
+        "$UPSTREAM_REPO" "$upstream_tag" "$upstream_published"
+}
+
+cmd_policy() {
+    printf 'STATUS: enhanced_repo=%s\n' "$REPO"
+    printf 'STATUS: upstream_repo=%s informational_only=1\n' "$UPSTREAM_REPO"
+    echo "STATUS: apply_ready=0"
+}
+
 cmd_assets() {
     resolve_latest || return 1
     printf 'STATUS: release=%s\n' "$LATEST"
@@ -361,8 +379,16 @@ main() {
             shift; cmd_check "$@" ;;
         assets)
             shift; cmd_assets "$@" ;;
+        upstream-check)
+            shift; cmd_upstream_check "$@" ;;
+        policy)
+            shift; cmd_policy "$@" ;;
         apply)
-            shift; cmd_apply "$@" ;;
+            # Enhanced: never enter the legacy non-transactional
+            # installer. Production apply requires verified recovery.
+            echo "STATUS: enhanced_update_apply_blocked" >&2
+            echo "ERROR: Enhanced verified backup and rollback integration is pending" >&2
+            return 2 ;;
         -h|--help|help)
             sed -n '/^# Usage:/,/^$/p' "$0" | sed 's/^#//; s/^ //'
             ;;

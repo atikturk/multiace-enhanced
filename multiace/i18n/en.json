@@ -590,6 +590,7 @@
       "update_done_reboot": "Update installed - please reboot the printer to load the new Klipper code.",
       "update_failed": "Update failed",
       "update_intro": "Pulls the latest multiACE release and installs it.",
+      "update_policy_pending": "Safe update installation is being prepared. Applying updates is disabled until automatic backup and rollback are verified. The existing version check is informational only.",
       "update_latest": "Available",
       "update_managed": "Updates are managed by the platform. Use your printer's multiACE integration to install a tested release.",
       "update_not_checked": "not checked yet",
