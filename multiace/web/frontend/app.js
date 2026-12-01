@@ -5178,8 +5178,24 @@ createApp({
           const empty = !slot || slot.state === "empty";
           const mat = slot ? (slot.material || slot.type || "") : "";
           const color = !empty && slot.color ? slot.color : null;
+
+          // Enhanced: Show actual RFID identity, not a guessed colour name.
+          const rfid = !empty && Number(slot.rfid) === 2
+            ? slot.rfid_data : null;
+          const identity = rfid
+            ? [rfid.brand, rfid.material, rfid.subtype]
+                .map(x => String(x || "").trim())
+                .filter(Boolean).join(" ")
+            : "";
+          const sku = rfid ? String(rfid.sku || "").trim() : "";
+          const uid = rfid ? String(slot.uid || "").trim() : "";
+
           const desc = empty ? t("ui.common.empty")
-            : [mat, color ? colorName(color) : ""].filter(Boolean).join(" ") || "-";
+            : rfid
+              ? (identity || (uid ? "UID " + uid : "RFID"))
+                + (sku ? " · " + sku : "")
+              : [mat, color ? colorName(color) : ""]
+                  .filter(Boolean).join(" ") || "-";
           out.push({value: a + ":" + sl, color,
                     label: `MMU ${a + 1} / ${sl + 1}: ${desc}`});
         }
