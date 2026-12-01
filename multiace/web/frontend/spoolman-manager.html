@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spoolman Envanteri · MultiACE Enhanced</title>
+<style>
+:root{color-scheme:dark;--bg:#12171b;--card:#1d2429;--border:#344047;--fg:#e8edf0;--muted:#9aa8b0;--teal:#22c7ce;--red:#fb807b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,-apple-system,'Segoe UI',sans-serif}
+header{position:sticky;top:0;z-index:3;display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:12px 3%;background:#171d22;border-bottom:1px solid var(--border)}
+header h1{font-size:18px;margin:0 14px 0 0}header h1 b{color:var(--teal)}a{color:var(--teal);text-decoration:none}
+main{max-width:1700px;margin:auto;padding:23px 3% 50px}button,input,select,textarea{font:inherit;color:var(--fg)}button{border:1px solid #405159;border-radius:7px;background:#29343b;padding:9px 13px;cursor:pointer}button:hover{border-color:var(--teal)}button:disabled{opacity:.4;cursor:not-allowed}button.primary{background:#11afb7;border:1px solid #11afb7;color:#07161a;font-weight:750}button.danger{color:#ffb0aa;border-color:#73443f}button.small{padding:5px 9px;font-size:12px}button.ghost{background:transparent}
+.pill{display:inline-block;padding:3px 8px;border:1px solid #3d5058;background:#263036;border-radius:20px;color:#acc0c8;font-size:11px;white-space:nowrap}.pill.connected{border-color:#13777b;color:#6de0e1}.pill.archived{border-color:#706548;color:#ddca8c}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(125px,1fr));gap:12px;margin:0 0 16px}.stats section{border:1px solid var(--border);background:var(--card);padding:15px;border-radius:8px}.stats strong{font-size:22px;display:block;margin:6px 0}.stats span{color:var(--muted);font-size:12px}
+.slots{display:grid;grid-template-columns:repeat(4,minmax(140px,1fr));gap:10px;margin:0 0 20px}.slot{background:var(--card);border:1px solid var(--border);border-radius:9px;padding:12px;min-height:96px}.slot strong{display:block;margin-bottom:5px}.slot small{color:var(--muted)}.slot .actions{margin-top:9px}
+.panel{background:var(--card);border:1px solid var(--border);border-radius:10px;overflow:hidden}.toolbar{padding:15px;display:flex;align-items:center;flex-wrap:wrap;gap:9px}.toolbar input{flex:1;min-width:180px}.toolbar input,.toolbar select,.modal input,.modal textarea,.modal select{background:#121a1f;border:1px solid #405158;border-radius:7px;padding:9px;width:auto}.toolbar input:focus,.modal input:focus,.modal select:focus{outline:1px solid var(--teal)}.toolbar p{color:var(--muted);margin:0}
+.tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;min-width:1050px}td,th{padding:11px 12px;border-top:1px solid var(--border);text-align:left;white-space:nowrap}th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);background:#1b2328}tr:hover td{background:#273238}td small{color:var(--muted)}.swatch{display:inline-block;width:18px;height:23px;border:1px solid #ffffff44;border-radius:5px;vertical-align:middle;margin-right:9px}.product{font-weight:600}.material{font-weight:650}.numeric{font-variant-numeric:tabular-nums;text-align:right}th.numeric{text-align:right}.row-actions{display:flex;gap:5px}.empty{padding:32px;text-align:center;color:var(--muted)}.msg{min-height:20px;margin:12px 0;color:#9ddddd}.msg.error{color:#ff9e97}.footer{color:var(--muted);font-size:12px;margin:15px 0;line-height:1.6}
+.backdrop{position:fixed;inset:0;background:#000b;display:none;align-items:center;justify-content:center;z-index:10;padding:15px}.backdrop.active{display:flex}.modal{background:#20292e;border:1px solid #4b5d64;border-radius:12px;padding:21px;max-width:550px;width:100%;max-height:94vh;overflow:auto;box-shadow:0 12px 40px #0008}.modal h2{font-size:19px;margin:0 0 15px}.modal label{display:block;font-size:13px;margin:12px 0 5px;color:#c2d0d6}.modal input,.modal select,.modal textarea{display:block;width:100%}.modal textarea{resize:vertical;min-height:72px}.modal .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:20px}.muted{color:var(--muted)}.check{display:flex;gap:8px;align-items:start;margin-top:15px;line-height:1.5}.check input{width:18px;margin-top:2px;flex-shrink:0}.notice{font-size:12px;color:#d8c68b;line-height:1.6;margin-top:12px}
+@media(max-width:850px){.stats{grid-template-columns:repeat(2,minmax(120px,1fr))}.slots{grid-template-columns:repeat(2,minmax(140px,1fr))}header h1{font-size:16px}.toolbar{align-items:stretch}.toolbar input{width:100%}}@media(max-width:510px){.stats,.slots{grid-template-columns:1fr}main{padding:15px 10px}}
+</style>
+</head>
+<body>
+<header>
+<a href="/" id="manager-back" aria-label="MultiACE ana panel">← Panele dön</a>
+<h1>m<b>Ulti</b>ACE Enhanced <span class="muted">/ Spoolman Envanteri</span></h1>
+<span id="status" class="pill">Bağlanıyor</span>
+<button id="refresh" class="ghost">↻ Yenile</button>
+<button id="sync" class="ghost">Tüketimi senkronize et</button>
+<button id="add" class="primary">+ Yeni makara</button>
+</header>
+<main>
+<section class="stats" id="stats" aria-label="Envanter özeti"></section>
+<h3>ACE yuvaları <span class="muted" style="font-size:12px;font-weight:400">– fiziksel makara ile Spoolman kaydı ayrı ayrı doğrulanır</span></h3>
+<section class="slots" id="slots"></section>
+<div class="panel">
+<div class="toolbar">
+<input id="search" type="search" placeholder="Makara, marka, materyal, renk, numara veya konum ara…" aria-label="Envanterde ara">
+<select id="material" aria-label="Materyal filtresi"><option value="">Tüm malzemeler</option></select>
+<select id="scope" aria-label="Durum filtresi"><option value="active">Aktif makaralar</option><option value="bound">ACE'ye bağlı</option><option value="archived">Arşiv</option><option value="all">Tümü</option></select>
+<select id="sort" aria-label="Sıralama"><option value="id">Numara ↑</option><option value="reverse">Numara ↓</option><option value="remaining">Az kalan</option><option value="name">Ada göre</option></select>
+<strong id="count" class="muted"></strong>
+</div>
+<div class="tablewrap"><table><thead><tr><th>ID</th><th>Filament / marka</th><th>Malzeme</th><th>Fiyat</th><th class="numeric">Kullanılan</th><th class="numeric">Kalan</th><th class="numeric">Başlangıç</th><th>Son kullanım</th><th>ACE bağlantısı</th><th>İşlemler</th></tr></thead><tbody id="rows"></tbody></table></div>
+</div>
+<div id="message" class="msg" role="status" aria-live="polite"></div>
+<p class="footer">Stok bilgileri doğrudan Spoolman'dan gelir. «Bağla» işlemi yalnızca seçtiğin fiziksel ACE yuvasındaki makaraya uygulanır. Kayıtsız RFID'ler otomatik Spoolman kaydı oluşturmaz. Makara silme yerine arşivleme kullanılır.</p>
+</main>
+<div class="backdrop" id="overlay" role="dialog" aria-modal="true" aria-labelledby="dialog-title"><div class="modal">
+<h2 id="dialog-title"></h2><div id="dialog-body"></div><div class="actions"><button id="close">İptal</button><button id="save" class="primary">Kaydet</button></div>
+</div></div>
+<script>
+'use strict';
+let DATA={spools:[],slots:[],filaments:[],printing:false};let onSave=null;let busy=false;
+const $=id=>document.getElementById(id);
+const MANAGER_BASE = location.pathname.startsWith('/multiace/') ? '/multiace' : '';
+$('manager-back').href = MANAGER_BASE + '/';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>n===null||n===undefined?'—':new Intl.NumberFormat('tr-TR',{maximumFractionDigits:1}).format(n)+' g';
+const money=n=>n===null||n===undefined?'—':new Intl.NumberFormat('tr-TR',{style:'currency',currency:'TRY',maximumFractionDigits:0}).format(n);
+const date=v=>!v?'—':new Date(v).toLocaleString('tr-TR',{dateStyle:'short',timeStyle:'short'});
+const title=r=>[r.vendor,r.name].filter(Boolean).join(' · ')||'Makara #'+r.id;
+const slotName=k=>{const s=DATA.slots.find(x=>x.ace+'_'+x.slot===k);return s?s.name:'—'};
+function notify(msg,err=false){$('message').textContent=msg;$('message').className='msg'+(err?' error':'')}
+async function req(url,body){let opt={cache:'no-store'};if(body!==undefined){opt.method='POST';opt.headers={'Content-Type':'application/json'};opt.body=JSON.stringify(body)}let r=await fetch(MANAGER_BASE+url,opt);let j=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:'HTTP '+r.status);return j}
+function setBusy(v){busy=v;for(let el of document.querySelectorAll('button'))el.disabled=v;if(!v && DATA.mode==='local')$('sync').disabled=true;$('status').textContent=v?'İşlem yapılıyor':(DATA.auto_sync?'Senkronizasyon açık':'Senkronizasyon kapalı')}
+async function load(){if(busy)return;setBusy(true);try{DATA=await req('/api/spoolman/manager/data');$('material').innerHTML='<option value="">Tüm malzemeler</option>'+Array.from(new Set(DATA.spools.map(x=>x.material).filter(Boolean))).sort().map(m=>'<option>'+esc(m)+'</option>').join('');$('status').textContent=DATA.auto_sync?'Senkronizasyon açık':'Senkronizasyon kapalı';render();notify('Envanter güncellendi.')}catch(e){notify('Yüklenemedi: '+e.message,true);$('status').textContent='Bağlantı hatası'}finally{setBusy(false)}}
+function render(){const active=DATA.spools.filter(s=>!s.archived),bound=active.filter(x=>x.bound_slot),remaining=active.reduce((t,x)=>t+(x.remaining_g||0),0);
+$('stats').innerHTML=[['Kayıtlı aktif makara',active.length],['Kalan toplam filament',fmt(remaining)],['ACE yuvasına bağlı',bound.length],['Tüketim senkronizasyonu',DATA.auto_sync?'Açık':'Kapalı']].map(x=>'<section><span>'+esc(x[0])+'</span><strong>'+esc(x[1])+'</strong></section>').join('');
+$('slots').innerHTML=DATA.slots.map(s=>{let sp=DATA.spools.find(x=>x.id===s.bound_sm),k=s.ace+'_'+s.slot;return '<article class="slot"><strong>'+esc(s.name)+'</strong><small>'+esc((s.material||s.state||'?')+(s.uid?' · UID '+s.uid:''))+'</small><div style="margin-top:7px">'+(sp?'<span class="pill connected">#'+esc(sp.id)+' '+esc(title(sp))+'</span>':'<span class="pill">Tüketim bağlantısı yok</span>')+'</div><div class="actions">'+(sp?'<button class="small ghost" data-act="unbind" data-slot="'+k+'">Bağı kaldır</button>':'<button class="small" data-act="choose" data-slot="'+k+'">Makara ata</button>')+'</div></article>'}).join('');
+let q=$('search').value.trim().toLocaleLowerCase('tr-TR'),mat=$('material').value,scope=$('scope').value,sort=$('sort').value;
+let items=DATA.spools.filter(r=>(!mat||r.material===mat)&&(scope==='all'||(scope==='active'&&!r.archived)||(scope==='archived'&&r.archived)||(scope==='bound'&&!!r.bound_slot&&!r.archived))&&[r.id,r.name,r.vendor,r.material,r.location,r.comment].join(' ').toLocaleLowerCase('tr-TR').includes(q));
+items.sort((a,b)=>sort==='reverse'?Number(b.id)-Number(a.id):sort==='remaining'?(a.remaining_g??Infinity)-(b.remaining_g??Infinity):sort==='name'?title(a).localeCompare(title(b),'tr'):Number(a.id)-Number(b.id));$('count').textContent=items.length+' makara';
+$('rows').innerHTML=items.length?items.map(r=>{let sw=/^[0-9a-fA-F]{6}$/.test(r.color)?r.color:'808080';let badges=(r.bound_slot?'<span class="pill connected">'+esc(slotName(r.bound_slot))+'</span>':'<span class="muted">—</span>')+(r.pending_mm>.5?' <span class="pill">Tüketim bekliyor</span>':'')+(r.archived?' <span class="pill archived">Arşiv</span>':'');return '<tr><td>#'+esc(r.id)+'</td><td><span class="swatch" style="background:#'+sw+'"></span><span class="product">'+esc(title(r))+'</span><div><small>'+esc(r.location||'')+'</small></div></td><td class="material">'+esc(r.material)+'</td><td>'+esc(money(r.price))+'</td><td class="numeric">'+esc(fmt(r.used_g))+'</td><td class="numeric">'+esc(fmt(r.remaining_g))+'</td><td class="numeric">'+esc(fmt(r.initial_g))+'</td><td>'+esc(date(r.last_used))+'</td><td>'+badges+'</td><td><div class="row-actions"><button class="small" data-act="edit" data-id="'+esc(r.id)+'">Düzenle</button>'+(r.archived?'<button class="small" data-act="archive" data-id="'+esc(r.id)+'">Geri al</button>':'<button class="small primary" data-act="bind" data-id="'+esc(r.id)+'">ACE’ye bağla</button>')+'</div></td></tr>'}).join(''):'<tr><td colspan="10" class="empty">Bu filtreyle makara bulunamadı.</td></tr>';
+}
+function modal(title,html,action,text='Kaydet'){$('dialog-title').textContent=title;$('dialog-body').innerHTML=html;$('save').textContent=text;onSave=action;$('overlay').classList.add('active');$('save').focus()}
+function hide(){$('overlay').classList.remove('active');onSave=null}
+async function perform(action){if(busy)return;setBusy(true);try{let r=await action();hide();await loadFresh();notify((r?.warning||'İşlem tamamlandı.'))}catch(e){notify(e.message,true);alert('İşlem başarısız: '+e.message)}finally{setBusy(false)}}
+async function loadFresh(){DATA=await req('/api/spoolman/manager/data');render()}
+function assign(id,which){let sp=DATA.spools.find(x=>x.id===id);let options=DATA.slots.filter(x=>!['empty','unknown',''].includes(x.state));if(!options.length){notify('Takılı fiziksel makara bulunan ACE yuvası yok.',true);return}let html='<p><b>'+esc(title(sp))+'</b> · Spoolman #'+esc(sp.id)+'</p><label for="slot-select">Fiziksel makaranın bulunduğu yuva</label><select id="slot-select">'+options.map(s=>'<option value="'+s.ace+'_'+s.slot+'" '+((which===s.ace+'_'+s.slot)?'selected':'')+'>'+esc(s.name)+' — '+esc(s.material||s.sku||'?')+(s.bound_sm?' (şu an #'+esc(s.bound_sm)+')':'')+'</option>').join('')+'</select><label class="check"><input id="physical" type="checkbox">Seçtiğim Spoolman kaydının, seçtiğim ACE yuvasındaki fiziksel makaraya ait olduğunu doğruluyorum.</label><p class="notice">Yanlış eşleştirme başka makaradan gram düşürür. Kart UID okunabiliyorsa kayıtlı makaraya öğrenilir; bilinmeyen kart kendiliğinden Spoolman’a kaydedilmez.</p>';
+modal('Makarayı ACE yuvasına bağla',html,async()=>{if(!$('physical').checked)throw Error('Fiziksel makara doğrulamasını işaretleyin');const [ace,slot]=$('slot-select').value.split('_').map(Number);await perform(()=>req('/api/spoolman/manager/bind',{spoolman_id:Number(id),ace,slot,confirm:true}))},'Makarayı bağla')}
+function choose(k){let items=DATA.spools.filter(x=>!x.archived);let opts=items.map(x=>'<option value="'+esc(x.id)+'">#'+esc(x.id)+' '+esc(title(x))+' ('+esc(x.material)+')</option>').join('');modal('Yuvaya makara seç','<label>Spoolman makarası</label><select id="spool-select">'+opts+'</select><p class="notice">Seçiminizin fiziksel makaraya karşılık geldiğinden emin olun.</p>',async()=>{let id=$('spool-select').value;hide();assign(id,k)},'Devam et')}
+function edit(id){let r=DATA.spools.find(x=>x.id===id);modal('Makara #'+id+' · düzenle','<p><b>'+esc(title(r))+'</b> · '+esc(r.material)+'</p><label>Kalan gram (ölçülen değer)</label><input id="weight" inputmode="decimal" type="number" min="0" max="10000" step="0.1" value="'+esc(r.remaining_g??'')+'"><label>Fiyat (TRY)</label><input id="price" type="number" min="0" step="0.01" value="'+esc(r.price??'')+'"><label>Konum</label><input id="location" maxlength="250" value="'+esc(r.location)+'"><label>Açıklama</label><textarea id="comment" maxlength="250">'+esc(r.comment)+'</textarea><p class="notice">Makara adı, üretici, malzeme ve renk Spoolman filament tanımına aittir. Bunları orijinal Spoolman arayüzünden düzenleyebilirsin.</p><button class="small danger" id="archive-modal">'+(r.archived?'Arşivden çıkar':'Arşivle')+'</button>',async()=>{let w=$('weight').value,price=$('price').value,location=$('location').value,comment=$('comment').value;let changed={spoolman_id:Number(id)};if(String(price)!==String(r.price??''))changed.price=price===''?null:Number(price);if(location!==r.location)changed.location=location;if(comment!==r.comment)changed.comment=comment;await perform(async()=>{if(Object.keys(changed).length>1)await req('/api/spoolman/manager/edit',changed);if(w!==''&&Math.abs(Number(w)-(r.remaining_g??0))>.049) return req('/api/spoolman/manager/weight',{spoolman_id:Number(id),remaining_g:Number(w)});return {ok:true}})},'Değişiklikleri kaydet');$('archive-modal').onclick=()=>archive(id)}
+function archive(id){let r=DATA.spools.find(x=>x.id===id),next=!r.archived;if(!confirm('Spoolman #'+id+' makarasını '+(next?'arşivlemek':'arşivden çıkarmak')+' istiyor musun?'))return;perform(()=>req('/api/spoolman/manager/archive',{spoolman_id:Number(id),archived:next,confirm:true}))}
+function unbind(k){let [ace,slot]=k.split('_').map(Number);if(!confirm(slotName(k)+' makara bağlantısı kaldırılsın mı? Filament fiziksel olarak yerinde kalır.'))return;perform(()=>req('/api/spoolman/manager/unbind',{ace,slot,confirm:true}))}
+function create(){if(!DATA.filaments.length){notify('Spoolman filament kataloğu alınamadı. Yeni makara eklenemiyor.',true);return}let list=DATA.filaments.map(f=>'<option value="'+esc(f.id)+'">'+esc([f.vendor,f.name,f.material].filter(Boolean).join(' · '))+'</option>').join('');modal('Yeni Spoolman makarası','<label>Filament tanımı</label><select id="new-filament">'+list+'</select><label>Kalan gram (boşsa Spoolman varsayılanı)</label><input id="new-weight" type="number" min="0" max="10000" step="0.1" placeholder="Örn. 1000"><label>Konum</label><input id="new-location" maxlength="250"><label>Açıklama</label><textarea id="new-comment" maxlength="250"></textarea><p class="notice">Yalnızca elle oluşturduğun kaydı Spoolman’a ekler. ACE yuvasına otomatik atamaz ve kayıtsız RFID etiketlerini içe almaz.</p>',async()=>perform(()=>req('/api/spoolman/manager/create',{filament_id:Number($('new-filament').value),remaining_g:$('new-weight').value||null,location:$('new-location').value,comment:$('new-comment').value})),'Makarayı oluştur')}
+$('rows').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b)return;let a=b.dataset.act,id=b.dataset.id;if(a==='edit')edit(id);else if(a==='bind')assign(id);else if(a==='archive')archive(id)});
+$('slots').addEventListener('click',e=>{const b=e.target.closest('button[data-act]');if(!b)return;b.dataset.act==='unbind'?unbind(b.dataset.slot):choose(b.dataset.slot)});
+for(let name of ['search','material','scope','sort'])$(name).addEventListener(name==='search'?'input':'change',render);
+$('close').onclick=hide;$('save').onclick=()=>{if(onSave)onSave()};$('overlay').onclick=e=>{if(e.target===$('overlay'))hide()};
+$('add').onclick=create;$('refresh').onclick=load;$('sync').onclick=()=>perform(()=>req('/api/spoolman/sync',{pull:true,push:true}));
+load();
+</script>
+</body></html>

@@ -25,6 +25,7 @@ import html
 import asyncio
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -4866,6 +4867,351 @@ async def spoolman_adopt(payload: dict | None = None) -> dict:
     if _st.get("spool_mode") == "local":
         raise HTTPException(400, "spool mode is local - adopt disabled")
     return {"ok": True, "id": await _spoolman_adopt_one(smid)}
+
+# --- ENHANCED_SPOOLMAN_MANAGER_V1 ---
+# Spoolman is authoritative; Klipper alone writes local bindings.
+# Read endpoints never import inventory, and unknown RFID tags are never adopted.
+
+def _manager_number(value):
+    try:
+        n = float(value)
+        return round(n, 2) if math.isfinite(n) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _manager_state():
+    return _parse_state
+
+
+async def _manager_context():
+    state = _parse_state(await _query_state_gated())
+    base = str(state.get('spoolman_url') or '').strip().rstrip('/')
+    if not base:
+        raise HTTPException(409, 'Spoolman address is not configured')
+    return state, base
+
+
+def _manager_require_idle(state):
+    # 1.94 parsed state exposes printer_state, not print_status.
+    # Fail closed for unknown, busy, printing, paused and error states.
+    current = str(state.get('printer_state') or '').lower()
+    if current not in ('standby', 'idle', 'ready', 'complete', 'cancelled'):
+        raise HTTPException(409, 'Yazici guvenli bosta durumda degil; makara ayarlari degistirilemez')
+
+
+def _manager_int(value, label, minimum=0, maximum=99999999):
+    if isinstance(value, bool) or not str(value).isdigit():
+        raise HTTPException(400, f'{label}: tam sayi bekleniyor')
+    n = int(value)
+    if n < minimum or n > maximum:
+        raise HTTPException(400, f'{label}: gecersiz aralik')
+    return n
+
+
+def _manager_slot(state, ai, si):
+    for ace in (state.get('aces') or []):
+        if ace.get('idx') == ai:
+            for slot in (ace.get('slots') or []):
+                if slot.get('idx') == si:
+                    return slot
+    raise HTTPException(404, 'ACE yuvasi bulunamadi')
+
+
+def _manager_local_by_sm(state):
+    return {str(v.get('spoolman_id')): str(v.get('id') or k)
+            for k, v in (state.get('spools') or {}).items()
+            if isinstance(v, dict) and str(v.get('spoolman_id') or '').strip()}
+
+
+def _manager_bound_slot(state, smid):
+    locid = _manager_local_by_sm(state).get(str(smid))
+    if locid:
+        for k, v in (state.get('spool_binding') or {}).items():
+            if str(v) == locid:
+                return k
+    return None
+
+
+def _manager_pending_mm(state, smid):
+    locid = _manager_local_by_sm(state).get(str(smid))
+    if not locid:
+        return 0.0
+    obj = (state.get('spools') or {}).get(locid, {})
+    try:
+        d = float(obj.get('used_mm') or 0) - float(obj.get('spoolman_synced_mm') or 0)
+        return max(0.0, d)
+    except (TypeError, ValueError):
+        raise HTTPException(409, 'Yerel tuketim sayaci gecersiz; gramaj duzeltmesi guvensiz')
+
+
+def _manager_cache_expire():
+    _spoolman_cache['ts'] = 0.0
+
+
+async def _manager_spool_patch(base, smid, data):
+    async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
+        try:
+            r = await client.patch(f'{base}/api/v1/spool/{smid}', json=data)
+            r.raise_for_status()
+            result = r.json()
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(502, 'Spoolman guncellemeyi reddetti: HTTP %s %s'
+                                % (e.response.status_code, e.response.text[:200]))
+        except (httpx.HTTPError, ValueError) as e:
+            raise HTTPException(502, 'Spoolman baglantisi: %s' % str(e)[:200])
+    _manager_cache_expire()
+    return result
+
+
+@app.get('/api/spoolman/manager')
+async def enhanced_spoolman_manager_page():
+    path = Path(FRONTEND_DIR) / 'spoolman-manager.html'
+    if not path.is_file():
+        raise HTTPException(404, 'Spoolman manager HTML not installed')
+    return FileResponse(path, media_type='text/html; charset=utf-8',
+                        headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/api/spoolman/manager/data')
+async def enhanced_spoolman_manager_data() -> dict:
+    state, base = await _manager_context()
+    rows = []
+    local = _manager_local_by_sm(state)
+    for sp in await _spoolman_collection(base):
+        if not isinstance(sp, dict):
+            continue
+        fil = sp.get('filament') or {}
+        ven = fil.get('vendor') or {}
+        smid = str(sp.get('id') or '')
+        color = str(fil.get('color_hex') or '').strip().lstrip('#')
+        if not color:
+            color = str(fil.get('multi_color_hexes') or '').split(',')[0].lstrip('#')
+        rows.append({
+            'id': smid, 'filament_id': fil.get('id'),
+            'name': str(fil.get('name') or ''),
+            'vendor': str(ven.get('name') or ''),
+            'material': str(fil.get('material') or ''),
+            'color': color[:6],
+            'used_g': _manager_number(sp.get('used_weight')),
+            'remaining_g': _manager_number(sp.get('remaining_weight')),
+            'initial_g': _manager_number(sp.get('initial_weight')),
+            'price': _manager_number(sp.get('price')),
+            'registered': sp.get('registered'),
+            'last_used': sp.get('last_used'),
+            'location': str(sp.get('location') or ''),
+            'comment': str(sp.get('comment') or ''),
+            'archived': bool(sp.get('archived')),
+            'local_id': local.get(smid),
+            'bound_slot': _manager_bound_slot(state, smid),
+            'pending_mm': round(_manager_pending_mm(state, smid), 1),
+        })
+    rows.sort(key=lambda x: int(x['id']) if x['id'].isdigit() else 0)
+    slots = []
+    for ace in (state.get('aces') or []):
+        ai = ace.get('idx')
+        if not isinstance(ai, int):
+            continue
+        for sl in (ace.get('slots') or []):
+            si = sl.get('idx')
+            if not isinstance(si, int):
+                continue
+            key = f'{ai}_{si}'
+            loc_id = (state.get('spool_binding') or {}).get(key)
+            current = (state.get('spools') or {}).get(str(loc_id), {})
+            slots.append({
+                'ace': ai, 'slot': si, 'name': f'ACE {ai + 1} / Yuva {si + 1}',
+                'state': sl.get('state') or 'unknown',
+                'material': sl.get('material') or '', 'sku': sl.get('sku') or '',
+                'uid': sl.get('uid') or '', 'bound_sm': str(current.get('spoolman_id') or ''),
+            })
+    # Enumerate filament catalog only for user-initiated new-spool creation.
+    filaments = []
+    try:
+        async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
+            r = await client.get(f'{base}/api/v1/filament')
+            r.raise_for_status()
+            catalog = r.json()
+            if isinstance(catalog, list):
+                filaments = [
+                    {'id': x.get('id'), 'name': x.get('name') or '',
+                     'material': x.get('material') or '',
+                     'vendor': ((x.get('vendor') or {}).get('name') or ''),
+                     'weight': _manager_number(x.get('weight'))}
+                    for x in catalog if isinstance(x, dict)
+                ]
+    except Exception as e:
+        _trace.info('Spoolman manager catalog unavailable: %s', e)
+    return {'spools': rows, 'slots': slots, 'filaments': filaments,
+            'mode': state.get('spool_mode'),
+            'auto_sync': bool(state.get('spoolman_auto')),
+            'auto_adopt': bool(state.get('spoolman_tag_auto_adopt')),
+            'printing': str(state.get('printer_state') or '').lower()
+                        not in ('standby', 'idle', 'ready', 'complete', 'cancelled')}
+
+
+@app.post('/api/spoolman/manager/bind')
+async def enhanced_spoolman_manager_bind(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    ai = _manager_int(payload.get('ace'), 'ace', 0, 3)
+    si = _manager_int(payload.get('slot'), 'slot', 0, 3)
+    if payload.get('confirm') is not True:
+        raise HTTPException(400, 'Fiziksel makara dogrulamasi gerekli')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        if state.get('spool_mode') != 'spoolman':
+            raise HTTPException(409, 'Bu baglanti yalnizca Spoolman modunda yapilabilir')
+        slot = _manager_slot(state, ai, si)
+        if (slot.get('state') or '') in ('empty', 'unknown', ''):
+            raise HTTPException(409, 'Yuvada fiziksel makara dogrulanamadi')
+        key = f'{ai}_{si}'
+        held = _manager_bound_slot(state, smid)
+        if held and held != key:
+            raise HTTPException(409, 'Bu makara zaten %s yuvasina bagli' % held)
+        lid = await _spoolman_adopt_one(str(smid))
+        # Only explicit human action can bind a spool; learn RFID UID if present.
+        await _mr_post('/printer/gcode/script',
+                       {'script': 'ACE_SPOOL_ASSIGN ACE=%d SLOT=%d ID=%s LEARN_UID=1'
+                                  % (ai, si, lid)}, timeout=_MR_SPOOL_GCODE_TIMEOUT)
+        latest = _parse_state(await _query_state_gated())
+        bound = (latest.get('spool_binding') or {}).get(key)
+        if str(bound) != str(lid):
+            raise HTTPException(502, 'Atama sonrasinda ACE baglantisi dogrulanamadi')
+        return {'ok': True, 'id': lid, 'spoolman_id': str(smid),
+                'ace': ai, 'slot': si,
+                'uid_seen': bool(str(slot.get('uid') or '').strip()),
+                'warning': ('' if slot.get('uid') else
+                    'Kart UID okunamadi. Bir sonraki RFID taramasinda bu atama '
+                    'dogrulanamayabilir; yuvayi fiziksel olarak kontrol edin.')}
+
+
+@app.post('/api/spoolman/manager/unbind')
+async def enhanced_spoolman_manager_unbind(payload: dict) -> dict:
+    ai = _manager_int(payload.get('ace'), 'ace', 0, 3)
+    si = _manager_int(payload.get('slot'), 'slot', 0, 3)
+    if payload.get('confirm') is not True:
+        raise HTTPException(400, 'Onay gerekli')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, _ = await _manager_context()
+        _manager_require_idle(state)
+        if state.get('spool_mode') != 'spoolman':
+            raise HTTPException(409, 'Baglanti yalnizca Spoolman modunda kaldirilabilir')
+        _manager_slot(state, ai, si)
+        await _mr_post('/printer/gcode/script',
+                       {'script': f'ACE_SPOOL_ASSIGN ACE={ai} SLOT={si}'},
+                       timeout=_MR_SPOOL_GCODE_TIMEOUT)
+        return {'ok': True}
+
+
+@app.post('/api/spoolman/manager/weight')
+async def enhanced_spoolman_manager_weight(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    weight = _manager_number(payload.get('remaining_g'))
+    if weight is None or not 0 <= weight <= 10000:
+        raise HTTPException(400, 'Kalan gram 0-10000 arasinda olmali')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        if _manager_pending_mm(state, smid) > .5:
+            raise HTTPException(409, 'Bu makarada henuz Spoolman a aktarilmamis tuketim var. '
+                                     'Once senkronizasyonu tamamlayin.')
+        await _manager_spool_patch(base, smid, {'remaining_weight': weight})
+        message = ''
+        try:
+            await _spoolman_refresh_known(base, state.get('spools') or {}, force=True)
+        except Exception as e:
+            message = 'Spoolman duzeldi; yerel onbellek sonraki senkronizasyonda guncellenecek: %s' % e
+        return {'ok': True, 'warning': message}
+
+
+@app.post('/api/spoolman/manager/edit')
+async def enhanced_spoolman_manager_edit(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    patch = {}
+    for k in ('location', 'comment'):
+        if k in payload:
+            value = str(payload[k] or '').strip()
+            if len(value) > 250:
+                raise HTTPException(400, '%s cok uzun' % k)
+            patch[k] = value or None
+    if 'price' in payload:
+        if payload['price'] is None or str(payload['price']).strip() == '':
+            patch['price'] = None
+        else:
+            price = _manager_number(payload['price'])
+            if price is None or price < 0 or price > 1000000:
+                raise HTTPException(400, 'Gecersiz fiyat')
+            patch['price'] = price
+    if not patch:
+        raise HTTPException(400, 'Degistirilecek alan yok')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        await _manager_spool_patch(base, smid, patch)
+        return {'ok': True}
+
+
+@app.post('/api/spoolman/manager/create')
+async def enhanced_spoolman_manager_create(payload: dict) -> dict:
+    filid = _manager_int(payload.get('filament_id'), 'filament_id', 1)
+    content = {'filament_id': filid}
+    if payload.get('remaining_g') is not None and str(payload.get('remaining_g')).strip():
+        n = _manager_number(payload['remaining_g'])
+        if n is None or not 0 <= n <= 10000:
+            raise HTTPException(400, 'Gecersiz gramaj')
+        content['remaining_weight'] = n
+    for field in ('location', 'comment'):
+        value = str(payload.get(field) or '').strip()
+        if len(value) > 250:
+            raise HTTPException(400, 'Alan cok uzun: %s' % field)
+        if value:
+            content[field] = value
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
+            try:
+                r = await client.post(f'{base}/api/v1/spool', json=content)
+                r.raise_for_status()
+                sp = r.json()
+            except httpx.HTTPStatusError as e:
+                raise HTTPException(502, 'Spoolman yeni makara kaydini reddetti: '
+                                         'HTTP %s %s' % (e.response.status_code, e.response.text[:180]))
+            except (httpx.HTTPError, ValueError) as e:
+                raise HTTPException(502, 'Spoolman kayit hatasi: %s' % str(e)[:180])
+        _manager_cache_expire()
+        return {'ok': True, 'id': sp.get('id')}
+
+
+@app.post('/api/spoolman/manager/archive')
+async def enhanced_spoolman_manager_archive(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    archived = payload.get('archived')
+    if not isinstance(archived, bool) or payload.get('confirm') is not True:
+        raise HTTPException(400, 'Acik arsivleme onayi gerekli')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        if archived and _manager_bound_slot(state, smid):
+            raise HTTPException(409, 'Yuvaya bagli makara arsivlenemez; once baglantiyi kaldirin')
+        if _manager_pending_mm(state, smid) > .5:
+            raise HTTPException(409, 'Bekleyen tuketim kaydi varken arsivleme yapilamaz')
+        await _manager_spool_patch(base, smid, {'archived': archived})
+        return {'ok': True}
+# --- END ENHANCED_SPOOLMAN_MANAGER_V1 ---
 
 # Tags the unattended sweep tried and Spoolman ANSWERED FOR NEGATIVELY,
 # {slot_key: sku}. Keyed by the TAG, so a different roll in the same slot is
