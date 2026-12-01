@@ -7529,22 +7529,28 @@ createApp({
         const r = await fetch(`${SCREEN}/snapshot`, {headers, cache: "no-store"});
         if (r.status === 304) {  }
         else if (r.ok) {
-          screenEtag.value = (r.headers.get("ETag") || "").replace(/"/g, "");
+          const nextEtag = (r.headers.get("ETag") || "").replace(/"/g, "");
           const blob = await r.blob();
           const img = await createImageBitmap(blob);
-          for (const c of targets) {
-            if (img.width !== c.width || img.height !== c.height) {
-              c.width = img.width;
-              c.height = img.height;
+          try {
+            for (const c of targets) {
+              if (img.width !== c.width || img.height !== c.height) {
+                c.width = img.width;
+                c.height = img.height;
+              }
+              c.getContext("2d").drawImage(img, 0, 0);
             }
-            c.getContext("2d").drawImage(img, 0, 0);
-          }
-          frameCount += 1;
-          const now = performance.now();
-          if (now - lastFpsTs >= 1000) {
-            screenFps.value = (frameCount * 1000) / (now - lastFpsTs);
-            frameCount = 0;
-            lastFpsTs = now;
+            // Cache the ETag only after a frame has been drawn.
+            screenEtag.value = nextEtag;
+            frameCount += 1;
+            const now = performance.now();
+            if (now - lastFpsTs >= 1000) {
+              screenFps.value = (frameCount * 1000) / (now - lastFpsTs);
+              frameCount = 0;
+              lastFpsTs = now;
+            }
+          } finally {
+            img.close?.();
           }
         }
       } catch (_) {  }

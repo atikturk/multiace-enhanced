@@ -2747,14 +2747,16 @@ async def _list_webcams() -> tuple[list, str]:
         })
     return out, ("" if out else "no camera configured in Moonraker")
 
-async def _resolve_webcam(name: str = "") -> dict:
+async def _resolve_webcam(
+    name: str = "", *, listed: tuple[list, str] | None = None
+) -> dict:
     """The camera called `name`, else the first real one.
 
     The default prefers a streamed camera over an iframe page; an
     unknown name (camera removed or renamed in Fluidd) falls back to the
     default instead of failing, so a stale browser choice heals itself.
     """
-    cams, reason = await _list_webcams()
+    cams, reason = await _list_webcams() if listed is None else listed
     if not cams:
         return {"available": False, "reason": reason}
     want = (name or "").strip().lower()
@@ -2773,8 +2775,9 @@ async def webcam_info(request: Request, cam: str = "") -> dict:
         return {**(_mock_load("mock_webcam.json") or {"available": False,
                                                       "reason": "no fixture"}),
                 "mock": True}
-    cams, _ = await _list_webcams()
-    info = dict(await _resolve_webcam(cam))
+    listed = await _list_webcams()
+    cams, _ = listed
+    info = dict(await _resolve_webcam(cam, listed=listed))
     # The picker's list: names and kinds only, never addresses.
     info["cameras"] = [{"name": c["name"], "kind": c["kind"]} for c in cams]
     if info.get("available") and info.get("kind") == "iframe":
@@ -6662,7 +6665,14 @@ async def screen_available() -> dict:
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
             r = await client.head(SCREEN_PROBE_URL)
-            return {"available": r.status_code < 500}
+            if r.status_code in (405, 501):
+                # Some screen servers support GET but not HEAD.
+                # Stream only the response headers, not the image.
+                async with client.stream(
+                    "GET", SCREEN_PROBE_URL
+                ) as snapshot:
+                    return {"available": snapshot.status_code == 200}
+            return {"available": r.status_code == 200}
     except httpx.HTTPError as e:
         return {"available": False, "error": str(e)}
 
