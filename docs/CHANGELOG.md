@@ -1,5 +1,7 @@
 # MultiACE Enhanced — Changelog
 
+> Release-level changelog: [../CHANGELOG.md](../CHANGELOG.md)
+
 Development history and improvements for MultiACE Enhanced on Snapmaker U1.
 
 ## Unreleased — Active Development

@@ -21,13 +21,20 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import html
 import asyncio
+import io
 import json
 import logging
+import math
 import os
 import re
+import shutil
 import sys
 import time
+import urllib.parse
+import uuid
+import zipfile
 from collections import deque
 from pathlib import Path
 from typing import Any, Optional
@@ -46,12 +53,25 @@ import httpx
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
 from pydantic import BaseModel
 
 import preflight_core
 from i18n_path import resolve_i18n_dir
 
 MOONRAKER_URL = os.environ.get("MOONRAKER_URL", "http://127.0.0.1:7125")
+
+#: Dev/demo mode: serve fixtures instead of talking to Moonraker, so the
+#: web UI can be worked on and reviewed without a printer.
+MOCK_MODE = os.environ.get("MULTIACE_MOCK_MODE", "").strip().lower() in (
+    "1", "true", "yes", "on")
+MOCK_DATA_DIR = os.environ.get(
+    "MULTIACE_MOCK_DIR",
+    str(Path(__file__).resolve().parents[3] / "tests" / "fixtures"),
+)
+#: Which fixture under MOCK_DATA_DIR is served as /api/state. Point it at
+#: mock_state_head.json to develop against a head-mode printer.
+MOCK_STATE_FILE = os.environ.get("MULTIACE_MOCK_STATE_FILE", "mock_state.json")
 
 
 def _env_flag(name: str) -> bool:
@@ -117,6 +137,10 @@ def _resolve_cfg_path() -> str:
     return _first_existing(candidates)
 
 MULTIACE_CFG_PATH = _resolve_cfg_path()
+# multiACE's own runtime data (print history, swap calibration), written by
+# ace.py and read here.
+MULTIACE_DATA_DIR = os.environ.get(
+    "MULTIACE_DATA_DIR", os.path.join(MULTIACE_PRINTER_DATA, "multiace"))
 SNAPSHOT_DIR = os.environ.get(
     "MULTIACE_SNAPSHOT_DIR",
     os.path.join(_CFG_EXT_DIR, "multiace", "filament_snapshots"),
@@ -295,14 +319,38 @@ def _int_or(v, default):
         return default
 
 
-def _tag_read_possible(a: dict) -> bool:
+def _tag_read_possible(a: dict, caps: dict | None = None) -> bool:
+    """Tag READ possible on this unit. From the capability block when the
+    engine sends one (ACE2-Open tunnel or a probed Gen-1 tunnel); an unprobed
+    Gen-1 community-firmware unit still shows the button until its probe
+    says no. Without caps the firmware-string rules of older engines."""
+    avail = (a.get("tag_tunnel") or {}).get("available")
+    if caps is not None:
+        if (caps.get("rc522_tunnel") or caps.get("gen1_tunnel")
+                or caps.get("host_tag_session")):
+            return True
+        if avail is not None:
+            return bool(avail)
+        return caps.get("community_fw") == "gen1_cfw"
     fw = str(a.get("firmware", "") or "").strip().upper()
     if fw.endswith("O"):
         return True
-    avail = (a.get("tag_tunnel") or {}).get("available")
     if avail is not None:
         return bool(avail)
     return fw.startswith("CV")
+
+
+_FLASH_ENGINE_BY_PROTOCOL = {"v1": "iap_v1", "v2": "ota_v2"}
+
+
+def _unit_caps(a: dict) -> dict | None:
+    """The engine's capability block of a CONNECTED unit, else None (older
+    ace.py, or a unit whose record is the empty NO_CAPS while disconnected -
+    the firmware-string rules then describe it as before)."""
+    caps = a.get("caps")
+    if isinstance(caps, dict) and a.get("connected"):
+        return caps
+    return None
 
 
 def _community_fw_kind(fw):
@@ -335,6 +383,9 @@ def _parse_state(status: dict) -> dict:
     fr = status.get("filament_feed right", {}) or {}
     bg = status.get("ace_bg_swap", {}) or {}
     tf = status.get("ace_tipform", {}) or {}
+    # Opt-in (default OFF = the old behaviour: a slot that stays empty drops
+    # its hand-set label). An older ace.py has no field -> off.
+    remember_filament = bool(ace.get("remember_filament", False))
 
     device_count = int(ace.get("device_count", 1))
     active_device = int(ace.get("active_device", 0))
@@ -441,6 +492,11 @@ def _parse_state(status: dict) -> dict:
         )
         ace_slots = a.get("slots", []) or []
         slots_by_idx = {s.get("index", n): s for n, s in enumerate(ace_slots)}
+        # A unit without a presence sensor (caps.presence_sensor False) has
+        # no gate truth; its lanes render "no sensor" and are not loadable
+        # from the web nor preflight targets. V1/V2 both have the gate.
+        _caps_here = _unit_caps(a)
+        _no_sensor = bool(_caps_here) and _caps_here.get("presence_sensor") is False
         slots_out = []
         for s in range(SLOT_COUNT):
             sd = slots_by_idx.get(s, {}) or {}
@@ -466,12 +522,30 @@ def _parse_state(status: dict) -> dict:
                 if _pending is None:
                     _eject_pending_since[(i, s)] = _now
                 elif _now - _pending >= EJECT_DEBOUNCE_S:
-                    if _drop_override_if_present(i, s):
+                    if not remember_filament and _drop_override_if_present(i, s):
                         overrides_dirty = True
+                    if remember_filament:
+                        # the kept label's spool is gone: a tagged spool
+                        # read here next is a refill (see below)
+                        _kept_slot_emptied.add((i, s))
                     _eject_pending_since.pop((i, s), None)
             else:
                 _eject_pending_since.pop((i, s), None)
             rfid_status = sd.get("rfid", 0)
+            # "Remember last filament" only: a chip read wins over the kept
+            # label when the slot was seen EMPTY since (a refill with a
+            # tagged spool, which would otherwise be shadowed by the old
+            # label). Not on any 0 -> 2 change: after a backend restart or a
+            # unit reconnect the first read of an unchanged spool looks like
+            # one, and would drop a label the user set by hand to correct
+            # the chip. Off: gate == 0 already dropped the label.
+            if (remember_filament and rfid_status == 2
+                    and _last_rfid_status.get((i, s)) != 2
+                    and (i, s) in _kept_slot_emptied):
+                _kept_slot_emptied.discard((i, s))
+                if _drop_override_if_present(i, s):
+                    overrides_dirty = True
+            _last_rfid_status[(i, s)] = rfid_status
             rfid_data = None
             if rfid_status == 2:
                 rfid_data = {
@@ -529,7 +603,7 @@ def _parse_state(status: dict) -> dict:
             if is_empty and ptc_overlay is None:
                 slots_out.append({
                     "idx":       s,
-                    "state":     "empty",
+                    "state":     "nosensor" if _no_sensor else "empty",
                     "raw":       gate,
                     "status":    raw_status,
                     "rfid":      0,
@@ -550,7 +624,8 @@ def _parse_state(status: dict) -> dict:
                 if ptc_overlay is not None:
                     slots_out.append({
                         "idx":       s,
-                        "state":     "ready" if not is_empty else "empty",
+                        "state":     ("nosensor" if _no_sensor
+                                      else "ready" if not is_empty else "empty"),
                         "raw":       gate,
                         "status":    raw_status,
                         "rfid":      rfid_status,
@@ -576,7 +651,8 @@ def _parse_state(status: dict) -> dict:
                 else:
                     slots_out.append({
                         "idx":       s,
-                        "state":     _slot_state_name(gate),
+                        "state":     ("nosensor" if _no_sensor
+                                      else _slot_state_name(gate)),
                         "raw":       gate,
                         "status":    raw_status,
                         "rfid":      rfid_status,
@@ -599,6 +675,8 @@ def _parse_state(status: dict) -> dict:
                         "rfid_data": rfid_data,
                         "source":    source,
                     })
+        caps = _unit_caps(a)
+        proto_l = str(a.get("protocol", "") or "").lower()
         aces_out.append({
             "idx":          i,
             "connected":    a.get("connected"),
@@ -606,17 +684,43 @@ def _parse_state(status: dict) -> dict:
             # "[Errno 13] Permission denied"; '' when none or older ace.py.
             "connect_error": a.get("connect_error") or "",
             "protocol":     a.get("protocol", ""),
+            # Unit kind + capability block (engine, additive since 1.30b).
+            # Every flag below reads caps when present and falls back to
+            # the protocol/firmware rules of older engines; a V1/V2 unit
+            # renders identically either way (tests/unit/test_web_golden.py).
+            "kind":         a.get("kind") or a.get("protocol", ""),
+            "caps":         caps,
+            # D4 unit places (engine, additive since 1.30b): the saved place
+            # this index holds and its free display name ('' = none).
+            "unit_place":   a.get("unit_place", i),
+            "unit_name":    str(a.get("unit_name") or ""),
+            # D11: the unit key filed at this place and whether a unit is
+            # on the bus for it (older ace.py: no field -> present).
+            "unit_key":     str(a.get("unit_key") or ""),
+            "unit_present": bool(a.get("unit_present", True)),
+            "unit_removed": bool(a.get("unit_removed", False)),
+            "presence_sensor": (bool(caps.get("presence_sensor", True))
+                                if caps else True),
+            "flash_engine": (str(caps.get("flash_engine") or "") if caps
+                             else _FLASH_ENGINE_BY_PROTOCOL.get(proto_l, "")),
+            "has_dryer":    (bool(caps.get("has_dryer")) if caps
+                             else proto_l in ("v1", "v2")),
+            "has_decoder":  (bool(caps.get("has_decoder")) if caps
+                             else proto_l == "v2"),
+            "has_humidity": (bool(caps.get("has_humidity")) if caps
+                             else proto_l == "v2"),
             "model":        a.get("model", ""),
             "firmware":     a.get("firmware", ""),
-            # ACE2-Open firmware (Simon-CR): version string ends in the
-            # letter O (V1.1.3O) - same rule as ace._is_open_fw_idx. The
-            # RC522 tag read/write live only there.
-            "open_fw":      str(a.get("firmware", "") or "").strip().upper().endswith("O"),
+            # ACE2-Open firmware (Simon-CR): the RC522 tunnel, where tag
+            # read/write live. caps.rc522_tunnel, or the string rule (ends
+            # in the letter O, V1.1.3O) for an older engine.
+            "open_fw":      (bool(caps.get("rc522_tunnel")) if caps else
+                             str(a.get("firmware", "") or "").strip().upper().endswith("O")),
             # Tag READ possible on this unit: ACE2-Open, or an ACE Pro on
             # community firmware (CV...). The tunnel probe runs on the first
             # read, so an unprobed CV unit shows the button; a failed probe
             # (available False) hides it again.
-            "tag_read":     _tag_read_possible(a),
+            "tag_read":     _tag_read_possible(a, caps),
             # Display-only badge: 'ace2_open' | 'gen1_cfw' | ''. Klipper sends
             # it since 1.20b; derived here from the firmware string for an
             # older ace.py (same rules).
@@ -783,14 +887,40 @@ def _parse_state(status: dict) -> dict:
         "airprint_detection": bool(ace.get("airprint_detection", False)),
         "quad_replenish": bool(ace.get("quad_replenish", False)),
         "purge_matrix": bool(ace.get("purge_matrix", True)),
+        "purge_scale": _int_or(ace.get("purge_scale", 100), 100),
+        "purge_custom": bool(ace.get("purge_custom", False)),
+        "purge_floor": _int_or(ace.get("purge_floor", 0), 0),
+        "purge_cap": _int_or(ace.get("purge_cap", 0), 0),
         # Multifilament-Optimierung: targets per slicer colour (1 = off).
         # An older ace.py has no field -> 1, today's behaviour.
         "preflight_max_copies": _int_or(ace.get("preflight_max_copies", 1), 1),
         "preflight_copies_strict": bool(ace.get("preflight_copies_strict", False)),
+        # Virtual slicer tools: explicit tool -> [ace, slot] (0-based);
+        # unlisted tools follow the formula. Older ace.py: no field -> {}.
+        "tool_map": (ace.get("tool_map") if isinstance(ace.get("tool_map"), dict)
+                     else {}),
         # Default TRUE like the engine; an older ace.py has no field.
         "pa_sync": bool(ace.get("pa_sync", True)),
+        # Opt-in switch, default OFF; an older ace.py has no field.
+        "remember_filament": remember_filament,
+        # Heads with a filament cutter; older ace.py: no field -> none.
+        "cut_heads": [int(h) for h in (ace.get("cut_heads") or [])],
+        # Slots locked against eject, ["<ace>_<slot>", ...] (0-based).
+        # Older ace.py: no field -> nothing locked.
+        "eject_lock": [str(k) for k in (ace.get("eject_lock") or [])
+                       if isinstance(k, str)],
         # RC522 tag read/write enabled - gates the picker "write to tag" button.
         "rc522": bool(ace.get("rc522", False)),
+        # D11 Devices list (engine, additive since 1.30b): every place of
+        # the unit table and every detected unit without a place, plus the
+        # "table edited, restart to apply" flag. Older ace.py: empty list.
+        "devices": [d for d in (ace.get("devices") or []) if isinstance(d, dict)],
+        "units_restart_needed": bool(ace.get("units_restart_needed", False)),
+        # Driver switches (engine, additive): configured vs running state,
+        # test note, places served. Older ace.py: empty list, no block.
+        "driver_switches": [d for d in (ace.get("driver_switches") or [])
+                            if isinstance(d, dict)],
+        "locate_busy": bool(ace.get("locate_busy", False)),
         # [ace] tag_write_format - the picker's preselected write format.
         "tag_write_format": str(ace.get("tag_write_format") or "openspool"),
         "tag_write_uid_sku": bool(ace.get("tag_write_uid_sku", True)),
@@ -808,7 +938,9 @@ def _parse_state(status: dict) -> dict:
         # Last feeder-reader code per non-ACE head (card UID hex / M1 SKU
         # int as string) - source of the tag sweep's head loop.
         "head_tag_seen": ace.get("head_tag_seen", {}) or {},
-        "spoolman_url": ace.get("spoolman_url", "") or "",
+        # Physical chip UIDs only; head_tag_seen can also be an M1 SKU.
+        "head_tag_uid": ace.get("head_tag_uid", {}) or {},
+        "spoolman_url": _spoolman_norm_url(ace.get("spoolman_url", "")),
         "spoolman_auto": bool(ace.get("spoolman_auto", False)),
         # The spool world switch (local|spoolman|spoollink). An older
         # ace.py has no field - derive its world the pre-switch way (URL
@@ -840,6 +972,9 @@ def _parse_state(status: dict) -> dict:
             "version":       bg.get("version"),
             "enabled_heads": bg.get("enabled_heads", []) or [],
             "busy":          bg.get("busy", []) or [],
+            "load_mode":     bg.get("load_mode"),
+            # background load at print start; older engine: None
+            "initial_load":  bg.get("initial_load"),
         },
         # Per-material tip forming ([ace_tipform]) - the LIVE state (what
         # Klipper currently runs). The cfg may differ until a restart; the
@@ -848,6 +983,9 @@ def _parse_state(status: dict) -> dict:
             "available": bool(tf.get("mode")),
             "mode":      tf.get("mode"),
             "tables":    tf.get("tables", []) or [],
+            # firmware stock pull as table text ({normal, soft}); {} on an
+            # older build or when the macro could not be read
+            "stock_pull": tf.get("stock_pull", {}) or {},
         },
         # Send-to-multiACE inbox: a slicer-pushed file waiting for pickup.
         # Local disk stat only - piggybacked here so the UI needs no extra
@@ -958,6 +1096,10 @@ class CalibrationAction(BaseModel):
     slot: int | None = None
     head: int | None = None
     scope: str | None = None
+    # verify_start: the values to test (what Save would write)
+    load_budget: int | None = None
+    swap: int | None = None
+    retract: int | None = None
 
 class SnapshotSave(BaseModel):
     name: str
@@ -996,12 +1138,926 @@ async def _mr_post(path: str, body: dict | None = None, timeout: float = 30.0) -
         r.raise_for_status()
         return r.json()
 
+_mock_cache: dict[str, tuple[float, Any]] = {}
+
+def _mock_load(name: str, default: Any = None) -> Any:
+    """Read tests/fixtures/<name>. mtime-aware so a dev can edit the
+    fixture and just refresh the browser."""
+    p = Path(MOCK_DATA_DIR) / name
+    try:
+        mtime = p.stat().st_mtime
+    except OSError:
+        return default
+    hit = _mock_cache.get(name)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return default
+    _mock_cache[name] = (mtime, data)
+    return data
+
+def _mock_enabled(request: Request | None = None) -> bool:
+    """Mock mode is process-wide (env). While it is on, a request can
+    compare against live data with ?mock=0 / ?mock=1; with mock mode off
+    the query is ignored, so a real printer never serves fixture data."""
+    if request is not None and MOCK_MODE:
+        q = request.query_params.get("mock")
+        if q is not None:
+            return q.strip().lower() in ("1", "true", "yes", "on")
+    return MOCK_MODE
+
+
+# ENHANCED_2_DIAGNOSTICS_API_V1
+# Read-only diagnostics. No restart, shell execution or printer commands.
+
+_DIAG_LOG_FILES = {
+    "web": "multiace_web.log",
+    "klipper": "klippy.log",
+    "moonraker": "moonraker.log",
+    "spoolman": "spoolman.log",
+}
+_DIAG_TAIL_LIMIT = 256 * 1024
+_DIAG_DOWNLOAD_LIMIT = 5 * 1024 * 1024
+
+
+def _diag_path(source: str) -> Path:
+    if source not in _DIAG_LOG_FILES:
+        raise HTTPException(400, "unknown diagnostic source")
+
+    root = (Path(MULTIACE_PRINTER_DATA) / "logs").resolve()
+    path = root / _DIAG_LOG_FILES[source]
+
+    # Reject symlinks escaping the approved printer log directory.
+    if path.resolve().parent != root:
+        raise HTTPException(403, "log path outside approved directory")
+
+    return path
+
+
+def _diag_tail(path: Path, limit: int) -> bytes:
+    with path.open("rb") as handle:
+        handle.seek(0, 2)
+        size = handle.tell()
+        handle.seek(max(0, size - limit))
+        return handle.read(limit)
+
+
+def _diag_level(line: str) -> str:
+    lower = line.lower()
+    if any(word in lower for word in (
+        "error", "exception", "traceback", "critical", "fatal"
+    )):
+        return "error"
+    if "warning" in lower or "warn" in lower:
+        return "warning"
+    return "info"
+
+
+def _diag_mock_data() -> dict:
+    return {
+        "services": [
+            {"id": name, "state": "demo"}
+            for name in ("web", "moonraker", "klipper", "spoolman")
+        ],
+        "logs": {
+            "web": [
+                "INFO Enhanced 2.0 demo backend started",
+                "INFO Diagnostics API ready",
+                "WARNING Example connection retry",
+                "ERROR Example diagnostic event",
+            ],
+            "klipper": [
+                "INFO Klipper demo initialized",
+                "INFO Toolhead standby",
+            ],
+            "moonraker": [
+                "INFO Moonraker demo connected",
+            ],
+            "spoolman": [
+                "INFO Spoolman demo healthy",
+            ],
+        },
+    }
+
+
+def _diag_ace_snapshot(items: Any, demo: bool = False) -> list[dict]:
+    """Read-only ACE connection summary. Never infer reconnecting."""
+    if not isinstance(items, list):
+        return []
+
+    result = []
+    for pos, item in enumerate(items):
+        if not isinstance(item, dict):
+            continue
+        try:
+            idx = int(item.get("idx", item.get("index", pos)))
+        except (TypeError, ValueError):
+            continue
+        if not 0 <= idx < 32:
+            continue
+
+        connected = item.get("connected")
+        if demo:
+            state = "demo"
+        elif item.get("fw_hold") is True:
+            state = "held"
+        elif connected is True:
+            state = "online"
+        elif connected is False:
+            state = "offline"
+        else:
+            state = "unknown"
+
+        result.append({
+            "idx": idx,
+            "state": state,
+            "model": str(item.get("model") or "")[:80],
+            "protocol": str(item.get("protocol") or "")[:40],
+            "connect_error": (
+                "" if demo
+                else str(item.get("connect_error") or "").strip()[:200]
+            ),
+        })
+    return result
+
+
+def _diag_host() -> dict:
+    """Host health straight from the OS: no Moonraker round trip, no shell."""
+    out: dict = {"load": None, "memory": None, "uptime_s": None, "disks": []}
+    try:
+        with open("/proc/loadavg", encoding="ascii") as fh:
+            parts = fh.read().split()
+        out["load"] = [float(parts[0]), float(parts[1]), float(parts[2])]
+    except (OSError, ValueError, IndexError):
+        pass
+    try:
+        mem: dict = {}
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            for line in fh:
+                key, _, rest = line.partition(":")
+                fields = rest.split()
+                if fields:
+                    mem[key] = int(fields[0]) * 1024
+        total, avail = mem.get("MemTotal"), mem.get("MemAvailable")
+        if total and avail is not None:
+            out["memory"] = {"total": total, "available": avail,
+                             "used": max(0, total - avail)}
+    except (OSError, ValueError):
+        pass
+    try:
+        with open("/proc/uptime", encoding="ascii") as fh:
+            out["uptime_s"] = round(float(fh.read().split()[0]), 1)
+    except (OSError, ValueError, IndexError):
+        pass
+    for mount in ("/", "/oem", "/userdata"):
+        try:
+            st = os.statvfs(mount)
+        except OSError:
+            continue
+        out["disks"].append({
+            "mount": mount,
+            "total": st.f_blocks * st.f_frsize,
+            "free": st.f_bavail * st.f_frsize,
+        })
+    return out
+
+
+def _diag_mcu(status: dict) -> dict:
+    """MCU link health: the numbers that show a struggling serial/CAN link."""
+    mcu = status.get("mcu") or {}
+    stats = mcu.get("last_stats") or {}
+    toolhead = status.get("toolhead") or {}
+
+    def num(key):
+        try:
+            return float(stats.get(key) or 0)
+        except (TypeError, ValueError):
+            return None
+
+    def count(key):
+        value = num(key)
+        return int(value) if value is not None else 0
+
+    return {
+        "version": str(mcu.get("mcu_version") or "")[:40],
+        "awake": num("mcu_awake"),
+        "bytes_invalid": count("bytes_invalid"),
+        "bytes_retransmit": count("bytes_retransmit"),
+        "srtt": num("srtt"),
+        "stalls": int(toolhead.get("stalls") or 0),
+        "homed_axes": str(toolhead.get("homed_axes") or ""),
+    }
+
+
+@app.get("/api/enhanced/diagnostics")
+async def enhanced_diagnostics(request: Request) -> dict:
+    if MOCK_MODE:
+        mock = _diag_mock_data()
+        return {
+            "mock": True,
+            "services": mock["services"],
+            "aces": _diag_ace_snapshot(
+                (_mock_load(MOCK_STATE_FILE, {}) or {}).get("aces"),
+                demo=True,
+            ),
+            "aces_available": True,
+            "sources": [
+                {"id": key, "name": filename, "available": True}
+                for key, filename in _DIAG_LOG_FILES.items()
+            ],
+            "host": {"load": [0.4, 0.5, 0.6], "uptime_s": 3600.0,
+                     "memory": {"total": 512 * 1024**2,
+                                "used": 180 * 1024**2,
+                                "available": 332 * 1024**2},
+                     "disks": [{"mount": "/", "total": 8 * 1024**3,
+                                "free": 3 * 1024**3}]},
+            "mcu": {"version": "demo", "awake": 0.02, "bytes_invalid": 0,
+                    "bytes_retransmit": 2, "srtt": 0.0, "stalls": 0,
+                    "homed_axes": "xyz"},
+            "warnings": [],
+        }
+
+    services = [{"id": "web", "state": "online"}]
+    aces = []
+    aces_available = False
+    mcu = {}
+    warnings = []
+
+    try:
+        result = await _mr_get("/server/info")
+        info = result.get("result") or {}
+        services.append({"id": "moonraker", "state": "online"})
+        services.append({
+            "id": "klipper",
+            "state": str(info.get("klippy_state") or "unknown"),
+        })
+        # Query ACE state only when Klipper is ready. This is a
+        # read-only query and respects the existing homing I/O gate.
+        if info.get("klippy_state") == "ready":
+            try:
+                raw = await _query_state_gated()
+                ace_state = raw.get("ace") if isinstance(raw, dict) else None
+                if isinstance(ace_state, dict):
+                    aces = _diag_ace_snapshot(ace_state.get("aces"))
+                    aces_available = True
+            except Exception:
+                # Unavailable is different from "zero ACEs configured".
+                pass
+            try:
+                objects = await _mr_get(
+                    "/printer/objects/query?mcu&toolhead")
+                mcu = _diag_mcu(
+                    (objects.get("result") or {}).get("status") or {})
+            except Exception:
+                mcu = {}
+        warnings = [str(w) for w in (info.get("warnings") or [])][:10]
+    except Exception:
+        services.extend([
+            {"id": "moonraker", "state": "offline"},
+            {"id": "klipper", "state": "unknown"},
+        ])
+
+    # Reuse the existing read-only Spoolman connection probe.
+    # The mock-mode branch returns before reaching this code.
+    try:
+        ping = await spoolman_ping()
+        if ping.get("ok"):
+            spoolman_state = "online"
+        elif ping.get("reason") == "no_url":
+            spoolman_state = "not_configured"
+        else:
+            spoolman_state = "offline"
+    except Exception:
+        spoolman_state = "unknown"
+
+    services.append({
+        "id": "spoolman",
+        "state": spoolman_state,
+    })
+
+    sources = []
+    for key, filename in _DIAG_LOG_FILES.items():
+        try:
+            path = _diag_path(key)
+            stat = path.stat()
+            sources.append({
+                "id": key,
+                "name": filename,
+                "available": path.is_file(),
+                "size": stat.st_size,
+                "updated": stat.st_mtime,
+            })
+        except (OSError, HTTPException):
+            sources.append({
+                "id": key, "name": filename, "available": False
+            })
+
+    return {
+        "mock": False,
+        "services": services,
+        "aces": aces,
+        "aces_available": aces_available,
+        "sources": sources,
+        "host": _diag_host(),
+        "mcu": mcu,
+        "warnings": warnings,
+    }
+
+
+@app.get("/api/enhanced/temperatures/history")
+async def enhanced_temperature_history(limit: int = 600):
+    """Temperature history for the control card's graph.
+
+    Heaters and sensors come from Moonraker's temperature_store, which
+    keeps twenty minutes in memory. Driver temperatures are not in that
+    store, so they come from our own ring buffer. Every series carries the
+    timestamp of its first sample and its interval, because the two
+    sources are sampled at different rates."""
+    try:
+        data = await _mr_get("/server/temperature_store")
+    except Exception as exc:
+        raise HTTPException(502, f"moonraker: {exc}")
+    store = data.get("result") or {}
+    if not isinstance(store, dict):
+        raise HTTPException(502, "no temperature_store")
+    limit = max(60, min(2000, int(limit)))
+    now = time.time()
+    wanted = ["heater_bed", CAVITY_SENSOR] + list(_EXTRUDERS)
+    series = {}
+    for name in wanted:
+        rec = store.get(name)
+        if not isinstance(rec, dict):
+            continue
+        temps = [v for v in (rec.get("temperatures") or [])
+                 if isinstance(v, (int, float))]
+        if not temps:
+            continue
+        targets = [v for v in (rec.get("targets") or [])
+                   if isinstance(v, (int, float))]
+        step = max(1, len(temps) // limit)
+        series[name] = {
+            "temperatures": [round(v, 1) for v in temps[::step]],
+            "targets": [round(v, 1) for v in targets[::step]],
+            "interval_s": 1.0 * step,
+            "t0": now - (len(temps) - 1),
+        }
+    for name, buf in _STEPPER_HISTORY.items():
+        if len(buf) < 2:
+            continue
+        series[name] = {
+            "temperatures": buf[-_STEPPER_HISTORY_MAX:],
+            "targets": [],
+            "interval_s": _STEPPER_SAMPLE_S,
+            "t0": now - (len(buf) - 1) * _STEPPER_SAMPLE_S,
+        }
+    return {"ok": True, "series": series}
+
+
+# --- G-code viewer --------------------------------------------------------
+def _gcode_rel_path(path: str) -> str:
+    parts = [x for x in (path or "").replace("\\", "/").split("/") if x]
+    if not parts or any(x in (".", "..") for x in parts):
+        raise HTTPException(400, "bad path")
+    return "/".join(parts)
+
+
+@app.get("/api/gcode/files")
+async def gcode_files(limit: int = 400) -> dict:
+    """G-code files in the gcodes root, newest first."""
+    try:
+        data = await _mr_get("/server/files/list?root=gcodes")
+    except Exception as exc:
+        raise HTTPException(502, f"moonraker: {exc}")
+    files = []
+    for item in data.get("result") or []:
+        path = str(item.get("path") or "")
+        if not path.lower().endswith((".gcode", ".gco", ".g")):
+            continue
+        files.append({"path": path, "size": item.get("size"),
+                      "modified": item.get("modified")})
+    files.sort(key=lambda f: f.get("modified") or 0, reverse=True)
+    return {"ok": True, "files": files[:max(1, min(2000, int(limit)))]}
+
+
+@app.get("/api/gcode/download")
+async def gcode_download(path: str):
+    """Stream one g-code file through to the browser.
+
+    The viewer parses in a worker on the client, so it needs the bytes,
+    not a server-side interpretation of them."""
+    from fastapi.responses import StreamingResponse
+
+    rel = _gcode_rel_path(path)
+    url = (f"{MOONRAKER_URL}/server/files/gcodes/"
+           + urllib.parse.quote(rel, safe="/"))
+    client = httpx.AsyncClient(timeout=120.0)
+    try:
+        req = client.build_request("GET", url)
+        resp = await client.send(req, stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(502, f"moonraker: {exc}")
+    if resp.status_code != 200:
+        await resp.aclose()
+        await client.aclose()
+        raise HTTPException(404, "file not found")
+
+    async def _pump():
+        try:
+            async for chunk in resp.aiter_bytes():
+                yield chunk
+        finally:
+            await resp.aclose()
+            await client.aclose()
+
+    return StreamingResponse(_pump(), media_type="application/octet-stream")
+
+
+# --- timelapse files ------------------------------------------------------
+def _timelapse_url(path: str) -> str:
+    return (f"{MOONRAKER_URL}/server/files/timelapse/"
+            + urllib.parse.quote(_gcode_rel_path(path), safe="/"))
+
+
+_TIMELAPSE_VIDEO_EXT = (".mp4", ".webm", ".mkv", ".mov", ".avi")
+
+
+@app.get("/api/timelapse/files")
+async def timelapse_files(limit: int = 500) -> dict:
+    """Videos in the timelapse folder, newest first.
+
+    moonraker-timelapse writes a still frame next to each video
+    ("<name>.jpg" and "<name>_cover.jpg"). Those are not recordings: they
+    are hidden from the list and used as the row's thumbnail instead."""
+    try:
+        data = await _mr_get("/server/files/list?root=timelapse")
+    except Exception as exc:
+        raise HTTPException(502, f"moonraker: {exc}")
+    items = [i for i in (data.get("result") or [])
+             if str(i.get("path") or "")]
+    names = {str(i.get("path")) for i in items}
+    files = []
+    for item in items:
+        path = str(item["path"])
+        if not path.lower().endswith(_TIMELAPSE_VIDEO_EXT):
+            continue
+        stem = path.rsplit(".", 1)[0]
+        cover = next((c for c in (f"{stem}_cover.jpg", f"{stem}.jpg")
+                      if c in names), None)
+        files.append({"path": path, "size": item.get("size"),
+                      "modified": item.get("modified"), "cover": cover})
+    files.sort(key=lambda f: f.get("modified") or 0, reverse=True)
+    total = sum(int(f.get("size") or 0) for f in files)
+    return {"ok": True, "files": files[:max(1, min(5000, int(limit)))],
+            "total_bytes": total}
+
+
+@app.get("/api/timelapse/stream")
+async def timelapse_stream(path: str, request: Request):
+    """Stream one file from the folder - a video or its cover.
+
+    Range is passed through so the player can seek.
+
+    The browser asks for byte ranges; Moonraker already answers those, so
+    the only job here is to pass the header down and the status back."""
+    from fastapi.responses import StreamingResponse
+
+    url = _timelapse_url(path)
+    headers = {}
+    rng = request.headers.get("range")
+    if rng:
+        headers["Range"] = rng
+    client = httpx.AsyncClient(timeout=120.0)
+    try:
+        resp = await client.send(
+            client.build_request("GET", url, headers=headers), stream=True)
+    except Exception as exc:
+        await client.aclose()
+        raise HTTPException(502, f"moonraker: {exc}")
+    if resp.status_code not in (200, 206):
+        await resp.aclose()
+        await client.aclose()
+        raise HTTPException(404, "file not found")
+
+    passthrough = {}
+    for name in ("content-type", "content-length", "content-range",
+                 "accept-ranges", "last-modified"):
+        value = resp.headers.get(name)
+        if value:
+            passthrough[name] = value
+    passthrough.setdefault("accept-ranges", "bytes")
+
+    async def _pump():
+        try:
+            async for chunk in resp.aiter_bytes():
+                yield chunk
+        finally:
+            await resp.aclose()
+            await client.aclose()
+
+    return StreamingResponse(_pump(), status_code=resp.status_code,
+                             headers=passthrough)
+
+
+@app.delete("/api/timelapse/file")
+async def timelapse_delete(path: str) -> dict:
+    url = _timelapse_url(path)
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        try:
+            resp = await client.delete(url)
+        except Exception as exc:
+            raise HTTPException(502, f"moonraker: {exc}")
+    if resp.status_code not in (200, 204):
+        raise HTTPException(resp.status_code, "delete failed")
+    return {"ok": True}
+
+
+# --- machine: config files, endstops and MCU load ------------------------
+# The Fluidd "Machine" page equivalent: browse and edit printer_data/config,
+# read the endstop states and the per-MCU link health. Every write keeps a
+# backup beside the original, and nothing here restarts Klipper - the UI asks
+# the user to reload instead.
+_MACHINE_READ_LIMIT = 512 * 1024
+_MACHINE_UPLOAD_LIMIT = 2 * 1024 * 1024
+_MACHINE_TEXT_SUFFIXES = (
+    ".cfg", ".conf", ".ini", ".txt", ".md", ".json", ".yaml", ".yml",
+    ".sh", ".py", ".log", ".gcode", ".bak", ".disabled", ".example",
+)
+
+
+def _machine_root() -> Path:
+    return Path(_CFG_DIR).resolve()
+
+
+def _machine_target(rel: str, *, allow_root: bool = False) -> Path:
+    """Resolve a client-supplied path inside the config directory.
+
+    The path comes from the browser, so it is treated as hostile: `.`/`..`
+    segments are rejected before resolution and the resolved target must
+    still sit under the root, which also stops symlinks pointing out.
+    """
+    root = _machine_root()
+    parts = [p for p in (rel or "").replace("\\", "/").split("/") if p]
+    if any(p in (".", "..") for p in parts):
+        raise HTTPException(400, "bad path")
+    target = root.joinpath(*parts).resolve() if parts else root
+    if target != root and root not in target.parents:
+        raise HTTPException(403, "path outside the config directory")
+    if not allow_root and target == root:
+        raise HTTPException(400, "file path required")
+    return target
+
+
+def _machine_entry(path: Path) -> dict:
+    try:
+        stat = path.stat()
+    except OSError:
+        stat = None
+    is_dir = path.is_dir()
+    size = 0 if is_dir or stat is None else stat.st_size
+    return {
+        "path": path.relative_to(_machine_root()).as_posix(),
+        "name": path.name,
+        "dir": is_dir,
+        "size": size,
+        "modified": stat.st_mtime if stat else 0,
+        "editable": bool(not is_dir and stat
+                         and size <= _MACHINE_READ_LIMIT
+                         and path.suffix.lower() in _MACHINE_TEXT_SUFFIXES),
+    }
+
+
+def _machine_backup(path: Path) -> str:
+    backup = path.with_name(
+        "%s.bak-%s" % (path.name, time.strftime("%Y%m%d-%H%M%S")))
+    shutil.copy2(path, backup)
+    return backup.name
+
+
+def _machine_write(path: Path, data: bytes) -> None:
+    """Write through a temp file, fsync, then replace.
+
+    A power cut on this printer once left a half-written file full of NUL
+    bytes, so the content has to be on disk before the rename publishes it.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(".%s.tmp" % path.name)
+    with tmp.open("wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(tmp, path)
+    try:
+        dir_fd = os.open(str(path.parent), os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        pass
+    os.sync()
+
+
+def _machine_num(value: Any) -> Optional[float]:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _machine_mock_entries() -> list:
+    now = time.time()
+    return [
+        {"path": "extended", "name": "extended", "dir": True, "size": 0,
+         "modified": now - 3 * 86400, "editable": False},
+        {"path": "printer.cfg", "name": "printer.cfg", "dir": False,
+         "size": 5120, "modified": now - 2 * 3600, "editable": True},
+        {"path": "moonraker.conf", "name": "moonraker.conf", "dir": False,
+         "size": 2048, "modified": now - 6 * 86400, "editable": True},
+    ]
+_MACHINE_MOCK_TEXT = "[include extended/ace.cfg]\n# demo config\n"
+
+
+@app.get("/api/machine/files")
+async def machine_files(path: str = "") -> dict:
+    if MOCK_MODE:
+        return {"ok": True, "mock": True, "path": path,
+                "entries": _machine_mock_entries()}
+    target = _machine_target(path, allow_root=True)
+    if not target.is_dir():
+        raise HTTPException(404, "directory not found")
+    try:
+        entries = [_machine_entry(child) for child in target.iterdir()
+                   if not child.name.startswith(".")]
+    except OSError as exc:
+        raise HTTPException(500, "list failed: %s" % exc)
+    entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    rel = "" if target == _machine_root() else target.relative_to(
+        _machine_root()).as_posix()
+    return {"ok": True, "path": rel, "entries": entries}
+
+
+@app.get("/api/machine/file")
+async def machine_read(path: str) -> dict:
+    if MOCK_MODE:
+        return {"ok": True, "mock": True, "path": path,
+                "content": _MACHINE_MOCK_TEXT,
+                "size": len(_MACHINE_MOCK_TEXT), "modified": 0}
+    target = _machine_target(path)
+    if not target.is_file():
+        raise HTTPException(404, "file not found")
+    size = target.stat().st_size
+    if size > _MACHINE_READ_LIMIT:
+        raise HTTPException(413, "file too large to edit")
+    try:
+        content = target.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise HTTPException(500, "read failed: %s" % exc)
+    return {"ok": True, "path": path, "content": content, "size": size,
+            "modified": target.stat().st_mtime}
+
+
+@app.get("/api/machine/download")
+async def machine_download(path: str):
+    target = _machine_target(path)
+    if not target.is_file():
+        raise HTTPException(404, "file not found")
+    return FileResponse(str(target), filename=target.name,
+                        media_type="application/octet-stream")
+
+
+class MachineText(BaseModel):
+    path: str
+    content: str
+
+
+@app.put("/api/machine/file")
+async def machine_save(payload: MachineText) -> dict:
+    target = _machine_target(payload.path)
+    if target.exists() and target.is_dir():
+        raise HTTPException(400, "not a file")
+    data = payload.content.encode("utf-8")
+    if len(data) > _MACHINE_UPLOAD_LIMIT:
+        raise HTTPException(413, "file too large")
+    backup = ""
+    try:
+        if target.exists():
+            backup = _machine_backup(target)
+        _machine_write(target, data)
+    except OSError as exc:
+        raise HTTPException(500, "write failed: %s" % exc)
+    return {"ok": True, "path": payload.path, "size": len(data),
+            "backup": backup}
+
+
+@app.post("/api/machine/file")
+async def machine_upload(path: str, file: UploadFile = File(...)) -> dict:
+    target = _machine_target(path)
+    if target.exists() and target.is_dir():
+        raise HTTPException(400, "not a file")
+    data = await file.read(_MACHINE_UPLOAD_LIMIT + 1)
+    if len(data) > _MACHINE_UPLOAD_LIMIT:
+        raise HTTPException(413, "file too large")
+    backup = ""
+    try:
+        if target.exists():
+            backup = _machine_backup(target)
+        _machine_write(target, data)
+    except OSError as exc:
+        raise HTTPException(500, "write failed: %s" % exc)
+    return {"ok": True, "path": path, "size": len(data), "backup": backup}
+
+
+@app.delete("/api/machine/file")
+async def machine_delete(path: str) -> dict:
+    target = _machine_target(path)
+    if not target.exists():
+        raise HTTPException(404, "file not found")
+    if target.is_dir():
+        raise HTTPException(400, "directories are not deleted here")
+    try:
+        backup = _machine_backup(target)
+        target.unlink()
+        os.sync()
+    except OSError as exc:
+        raise HTTPException(500, "delete failed: %s" % exc)
+    return {"ok": True, "path": path, "backup": backup}
+
+
+async def _machine_mcus() -> list[dict]:
+    listing = await _mr_get("/printer/objects/list")
+    names = [str(n) for n in (listing.get("result", {}).get("objects") or [])]
+    objects = [n for n in names if n == "mcu" or n.startswith("mcu ")]
+    if not objects:
+        return []
+    query = "&".join(urllib.parse.quote(n, safe="") for n in objects)
+    data = await _mr_get("/printer/objects/query?" + query)
+    status = data.get("result", {}).get("status", {})
+    out = []
+    for name in objects:
+        info = status.get(name) or {}
+        stats = info.get("last_stats") or {}
+        const = info.get("mcu_constants") or {}
+        out.append({
+            "name": name,
+            "version": str(info.get("mcu_version") or "")[:40],
+            "awake": _machine_num(stats.get("mcu_awake")),
+            "bytes_invalid": int(_machine_num(stats.get("bytes_invalid")) or 0),
+            "bytes_retransmit": int(
+                _machine_num(stats.get("bytes_retransmit")) or 0),
+            "srtt": _machine_num(stats.get("srtt")),
+            "freq": const.get("CLOCK_FREQ"),
+        })
+    return out
+
+
+@app.get("/api/machine/state")
+async def machine_state() -> dict:
+    if MOCK_MODE:
+        return {"ok": True, "mock": True, "homed_axes": "xyz",
+                "endstops": {"x": False, "y": False, "z": False},
+                "mcus": [{"name": "mcu", "version": "demo", "awake": 0.01,
+                          "bytes_invalid": 0, "bytes_retransmit": 0,
+                          "srtt": 0.0, "freq": 180000000}],
+                "errors": []}
+    endstops: dict = {}
+    homed = ""
+    errors = []
+    try:
+        data = await _mr_get("/printer/objects/query?query_endstops&toolhead")
+        status = data.get("result", {}).get("status", {})
+        for axis, value in (status.get("query_endstops") or {}).items():
+            endstops[str(axis).lower()] = str(value).lower() == "triggered"
+        homed = str((status.get("toolhead") or {}).get("homed_axes") or "")
+    except Exception as exc:
+        errors.append("endstops: %s" % exc)
+    mcus: list = []
+    try:
+        mcus = await _machine_mcus()
+    except Exception as exc:
+        errors.append("mcu: %s" % exc)
+    return {"ok": True, "endstops": endstops, "homed_axes": homed,
+            "mcus": mcus, "errors": errors}
+
+
+@app.get("/api/enhanced/diagnostics/logs")
+async def enhanced_diagnostic_logs(
+    request: Request,
+    source: str = "web",
+    level: str = "all",
+    query: str = "",
+    limit: int = 200,
+) -> dict:
+    if source not in _DIAG_LOG_FILES:
+        raise HTTPException(400, "unknown diagnostic source")
+    if level not in ("all", "info", "warning", "error"):
+        raise HTTPException(400, "invalid log level")
+    if len(query) > 120:
+        raise HTTPException(400, "search too long")
+
+    limit = max(1, min(limit, 500))
+
+    if MOCK_MODE:
+        raw = _diag_mock_data()["logs"][source]
+    else:
+        path = _diag_path(source)
+        if not path.is_file():
+            raise HTTPException(404, "log unavailable")
+
+        data = _diag_tail(path, _DIAG_TAIL_LIMIT)
+        raw = data.decode("utf-8", errors="replace").splitlines()
+
+        if path.stat().st_size > _DIAG_TAIL_LIMIT and raw:
+            raw = raw[1:]
+
+    needle = query.casefold().strip()
+    lines = []
+
+    for line in raw:
+        kind = _diag_level(line)
+        if level != "all" and kind != level:
+            continue
+        if needle and needle not in line.casefold():
+            continue
+        lines.append({"text": line, "level": kind})
+
+    return {
+        "mock": MOCK_MODE,
+        "source": source,
+        "level": level,
+        "query": query,
+        "total": len(lines),
+        "lines": lines[-limit:],
+    }
+
+
+@app.get("/api/enhanced/diagnostics/download")
+async def enhanced_diagnostic_download(
+    request: Request, source: str = "web"
+):
+    if source not in _DIAG_LOG_FILES:
+        raise HTTPException(400, "unknown diagnostic source")
+
+    if MOCK_MODE:
+        content = "\\n".join(
+            _diag_mock_data()["logs"][source]
+        ).encode("utf-8")
+    else:
+        path = _diag_path(source)
+        if not path.is_file():
+            raise HTTPException(404, "log unavailable")
+        content = _diag_tail(path, _DIAG_DOWNLOAD_LIMIT)
+
+    filename = _DIAG_LOG_FILES[source]
+    return Response(
+        content=content,
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@app.get("/api/enhanced/diagnostics/bundle")
+async def enhanced_diagnostic_bundle(request: Request):
+    """Log tails plus a JSON snapshot in one zip, for handing to support."""
+    snapshot = await enhanced_diagnostics(request)
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+        bundle.writestr("snapshot.json",
+                        json.dumps(snapshot, indent=2, ensure_ascii=False))
+        for key, filename in _DIAG_LOG_FILES.items():
+            try:
+                path = _diag_path(key)
+                if path.is_file():
+                    bundle.writestr(filename, _diag_tail(path, _DIAG_TAIL_LIMIT))
+            except (OSError, HTTPException):
+                continue
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    return Response(
+        content=buffer.getvalue(),
+        media_type="application/zip",
+        headers={
+            "Content-Disposition":
+                f'attachment; filename="multiace-support-{stamp}.zip"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 @app.get("/api/health")
 async def health() -> dict:
-    return {"status": "ok", "version": VERSION, "ts": time.time()}
+    return {"status": "ok", "version": VERSION, "ts": time.time(),
+            "mock_mode": MOCK_MODE}
 
 @app.get("/api/version")
-async def version() -> dict:
+async def version(request: Request) -> dict:
+    if _mock_enabled(request):
+        return {**(_mock_load("mock_version.json") or {}),
+                "web": VERSION, "mock": True}
 
     printer = {}
     try:
@@ -1060,6 +2116,15 @@ def _inbox_max_size() -> int:
 # scrambles the swaps). Two markers: format-stamped output (>= PP_FORMAT_VERSION builds)
 # and the plain auto-load comment older builds emitted.
 _INBOX_PROCESSED_MARKERS = (b"; multiACE processed:", b"; multiACE auto-load:")
+# From format 15 on a processed file carries restore marks: the preflight
+# turns it back into the slicer export, so the inbox takes it.
+_INBOX_RESTORABLE_FORMAT = 15
+_INBOX_FORMAT_RE = re.compile(rb"; multiACE processed:\s*format=(\d+)")
+
+
+def _inbox_restorable(head: bytes) -> bool:
+    m = _INBOX_FORMAT_RE.search(head)
+    return bool(m) and int(m.group(1)) >= _INBOX_RESTORABLE_FORMAT
 
 def _inbox_paths():
     return (_INBOX_DIR / "pending.gcode", _INBOX_DIR / "pending.name")
@@ -1093,13 +2158,16 @@ def post_process_script_path() -> Optional[Path]:
 
     Precedence:
       1. MULTIACE_POST_PROCESS_SCRIPT environment variable (if file exists)
-      2. _CFG_DIR / tools / post_process_virtual_toolheads.py
-      3. Package tools/ directory relative to this file
+      2. next to this file (the installer and the bake copy it there)
+      3. _CFG_DIR / tools / post_process_virtual_toolheads.py (older
+         installs; a leftover there must not beat the installed copy)
+      4. Package tools/ directory relative to this file
     """
     override = os.environ.get("MULTIACE_POST_PROCESS_SCRIPT", "").strip()
     if override and os.path.isfile(override):
         return Path(override)
     candidates = [
+        Path(__file__).resolve().parent / "post_process_virtual_toolheads.py",
         Path(_CFG_DIR) / "tools" / "post_process_virtual_toolheads.py",
         Path(__file__).resolve().parent.parent.parent / "tools" / "post_process_virtual_toolheads.py",
     ]
@@ -1159,6 +2227,8 @@ async def _live_slots_async() -> list[dict]:
         # through raw and the stock T16 lands on extruder 0: wrong colour.
         if not isinstance(ace.get("idx"), int) or ace.get("idx") > 3:
             continue
+        if ace.get("presence_sensor") is False:
+            continue
         for slot in ace.get("slots", []) or []:
             if slot.get("state") == "empty":
                 continue
@@ -1173,7 +2243,38 @@ async def _live_slots_async() -> list[dict]:
                 "slot":     slot.get("idx"),
                 "material": (slot.get("material") or "").strip(),
                 "color":    (slot.get("color") or "").strip().lower(),
+                # sub-type (support, matte, ...): the matcher prefers the
+                # slot whose sub-type matches the slicer profile's
+                "subtype":  (slot.get("subtype") or "").strip(),
             })
+    return out
+
+
+async def _eject_live_async() -> dict:
+    """{"eject_slots", "eject_lock"} for the livedata; {} when the printer
+    cannot be read (the plugin then offers no eject)."""
+    try:
+        parsed = _parse_state(await _query_state_gated())
+    except Exception:
+        return {}
+    return {"eject_slots": _eject_candidates(parsed),
+            "eject_lock": list(parsed.get("eject_lock") or [])}
+
+
+def _eject_candidates(parsed: dict) -> list[str]:
+    """Slots the after-print eject winds out, ["<ace>_<slot>", ...]."""
+    locked = set(parsed.get("eject_lock") or [])
+    out = []
+    for ace in parsed.get("aces", []) or []:
+        idx = ace.get("idx")
+        if not isinstance(idx, int) or ace.get("connected") is False:
+            continue
+        for slot in ace.get("slots", []) or []:
+            if slot.get("state") in ("empty", "nosensor"):
+                continue
+            key = "%d_%s" % (idx, slot.get("idx"))
+            if key not in locked:
+                out.append(key)
     return out
 
 
@@ -1246,11 +2347,41 @@ async def _head_mode_context() -> dict:
     # Colour copies (Multifilament-Optimierung): the EMPTY slots the planner
     # may suggest a second spool for, and the max targets per colour. Empty
     # = the slot's own presence gate reads empty (not merely "no identity").
+    # MMUs that are connected right now. A head-mode head wired to any
+    # other place gets no targets (its unit is absent, removed or not
+    # assigned), and multi plans only over these units. None = no unit
+    # list at all (Klipper not answering): the preflight then plans as
+    # before instead of dropping every head.
+    _aces = [a for a in (parsed.get("aces", []) or []) if isinstance(a, dict)]
+    connected_aces = ([int(a["idx"]) for a in _aces
+                       if isinstance(a.get("idx"), int)
+                       and a.get("connected")
+                       and a.get("unit_present", True)]
+                      if _aces else None)
+    # Multi mode background swaps: the connected units that move one lane
+    # while another feeds (caps lanes_concurrent, ace2k). Only those may
+    # carry a bg swap there - one MMU feeds several heads.
+    concurrent_aces = [int(a["idx"]) for a in _aces
+                       if isinstance(a.get("idx"), int)
+                       and a.get("connected")
+                       and a.get("unit_present", True)
+                       and isinstance(a.get("caps"), dict)
+                       and a["caps"].get("lanes_concurrent") is True]
     empty_slots = []
+    # Occupied slots with no known material (no tag read, nothing set):
+    # not a preflight target, but not empty either - the views show them as
+    # "not set" instead of "empty", and a load proposal must not ask for a
+    # spool there.
+    unset_slots = []
     for a in parsed.get("aces", []) or []:
         for sl in a.get("slots", []) or []:
             if sl.get("state") == "empty":
                 empty_slots.append({"ace": a.get("idx"), "slot": sl.get("idx")})
+            elif (a.get("connected") is not False
+                  and a.get("presence_sensor") is not False
+                  and sl.get("state") != "nosensor"
+                  and sl.get("source") not in ("rfid", "override")):
+                unset_slots.append({"ace": a.get("idx"), "slot": sl.get("idx")})
     # Per-head nozzle diameters for the mixed-nozzle gate. Carried in head_ctx
     # rather than fetched separately because head_ctx is the ONE object both
     # preflight paths already receive - the backend passes it straight in, and
@@ -1270,10 +2401,23 @@ async def _head_mode_context() -> dict:
                                   for h, v in
                                   (await _machine_nozzle_types()).items()},
             "pickup_cleaning": bool(parsed.get("pickup_cleaning")),
+            # [ace] swap_purge_floor: the smallest per-pair purge the
+            # rewrite stamps (0 = the post-processor default).
+            "purge_floor": _int_or(parsed.get("purge_floor", 0), 0),
             "max_copies": _int_or(parsed.get("preflight_max_copies", 1), 1),
             "copies_strict": bool(parsed.get("preflight_copies_strict")),
             "empty_slots": empty_slots,
+            "unset_slots": unset_slots,
+            # eject-locked slots and whether the plans keep their spools
+            # where they are (send-prefs keep_locked, default on)
+            "eject_lock": list(parsed.get("eject_lock") or []),
+            "keep_locked": bool(_send_prefs_load().get("keep_locked", True)),
+            "connected_aces": connected_aces,
+            "concurrent_aces": concurrent_aces,
             "bg_available": bool(bgs.get("available")),
+            # [ace_bg_swap] initial_load; older engine: no key -> on
+            "bg_initial_load": bool(bgs.get("initial_load", True)),
+            "cut_heads": list(parsed.get("cut_heads") or []),
             "bg_heads": [int(h) for h in (bgs.get("enabled_heads") or [])]}
 
 
@@ -1295,9 +2439,8 @@ async def preflight(file: UploadFile = File(...)) -> dict:
                     f"({len(data)//1024//1024} MB > "
                     f"{_PREFLIGHT_MAX_SIZE//1024//1024} MB limit). The "
                     f"Snapmaker U1 is too slow to analyse files this large. "
-                    f"Run the multiACE post-processing script in your slicer "
-                    f"instead - it does the same analysis on your PC in "
-                    f"seconds - then upload the result directly via Moonraker. "
+                    f"Use the preflight in the browser instead - it runs the "
+                    f"same analysis on your PC. "
                     f"Advanced: raise the limit via the "
                     f"MULTIACE_PREFLIGHT_MAX_MB env var."))
 
@@ -1312,10 +2455,21 @@ async def preflight(file: UploadFile = File(...)) -> dict:
     del data
 
     pp = _load_post_processor()
+    _ensure_swap_cost()
+
+    # A file multiACE already processed is turned back into the slicer
+    # export when it carries restore information, then planned like any
+    # upload. Without it the processed-file refusal below applies.
+    _rip = getattr(preflight_core, "restore_if_processed", None)
+    restored = await asyncio.to_thread(_rip, pp, str(src_path)) \
+        if _rip is not None else "none"
+    if restored != "none":
+        _trace.info("preflight %s: processed upload, restore %s",
+                    safe_name, restored)
 
     with open(src_path, "r", encoding="utf-8", errors="replace") as f:
-        slicer_colors, slicer_types, num_aces, _used, plan_proxy, meta = \
-            preflight_core.parse_meta(pp, f)
+        (slicer_colors, slicer_types, num_aces, _used, plan_proxy, meta,
+         header_text) = preflight_core.parse_meta(pp, f, with_header=True)
 
     live_slots = await _live_slots_async()
     if not live_slots:
@@ -1327,11 +2481,15 @@ async def preflight(file: UploadFile = File(...)) -> dict:
     # preflight_core, shared verbatim with the in-browser Pyodide path - one
     # source of truth, no JS re-port / drift.
     try:
-        return preflight_core.build_report(
+        report = preflight_core.build_report(
             pp, slicer_colors=slicer_colors, slicer_types=slicer_types,
             num_aces=num_aces, plan_proxy=plan_proxy, live_slots=live_slots,
             head_ctx=head_ctx, token=token, filename=safe_name, size=upload_size,
-            fuzzy=_PREFLIGHT_FUZZY, meta=meta)
+            fuzzy=_PREFLIGHT_FUZZY, meta=meta, header_text=header_text,
+            cost_params=_swap_cost_params())
+        if restored == "restored" and isinstance(report, dict):
+            report["restored"] = True
+        return report
     except ValueError as e:
         # e.g. an already-processed file (re-processing scrambles the swaps):
         # a user error with a clear fix, not a server fault.
@@ -1361,115 +2519,61 @@ def _stage_progress(state: dict, base: float, span: float):
         state["ts"] = time.time()
     return cb
 
-_FLOW_CAL_LINE_RE = re.compile(r"^\s*SM_PRINT_FLOW_CALIBRATE\b", re.IGNORECASE)
-_AUTO_LOAD_END_RE = re.compile(r"^\s*;\s*multiACE auto-load: end\b")
-_BARE_T_RE = re.compile(r"^\s*T(\d+)\s*(?:;.*)?$")
+# Print preferences live in preflight_core (shared with the browser).
+_print_prefs_line = preflight_core.print_prefs_line
+_flow_cal_block = preflight_core.flow_cal_block
+_prepend_print_prefs = preflight_core.prepend_print_prefs
 
-def _print_prefs_line(bed_mesh: bool, camera: bool,
-                      flow_cal: bool = False) -> str:
-    """Build the SET_PRINT_PREFERENCES line for the chosen preflight toggles.
-    FORCE=1 is required: the line is the first line of the uploaded file, which
-    already runs with print_stats.state == 'printing', and stock rejects a
-    non-forced preference change there (error 531). FORCE=1 bypasses that gate
-    (print_task_config.cmd_SET_PRINT_PREFERENCES); it still runs before the
-    start/bed-leveling steps so the flags are set in time.
 
-    FLOW_CALIBRATE: stock's "flow calibration" is the per-head pressure-
-    advance measurement (flow_calibrator.FLOW_CALIBRATE). With the flag on,
-    stock also IGNORES every SET_PRESSURE_ADVANCE from the slicer while
-    printing (kinematics/extruder.py); with it off, the slicer's own line
-    (Snapmaker Orca ships ADVANCE=0.02 as a placeholder) is what prints.
-    The touchscreen start dialog is the only stock place that turns it on,
-    and a web-started print never sees that dialog - so a preflight print
-    ran at PA 0.02 whatever the user had calibrated (issue #115: rough
-    top surfaces, "overextrusion"). The start gcode's own
-    SM_PRINT_FLOW_CALIBRATE lines sit BEFORE our auto-load block (heads
-    still empty -> runout pause 523), which is why the flag used to be
-    forced off; _prepend_print_prefs moves the calibration behind the
-    block instead when the toggle is on."""
-    return ("SET_PRINT_PREFERENCES BED_LEVEL=%d FLOW_CALIBRATE=%d "
-            "TIME_LAPSE_CAMERA=%d FORCE=1"
-            % (1 if bed_mesh else 0, 1 if flow_cal else 0,
-               1 if camera else 0))
+async def _send_print_prefs(line: str) -> None:
+    """Send a SET_PRINT_PREFERENCES command to Klipper. Called while the
+    printer is idle, right before a print is started: stock refuses the
+    command once the print runs."""
+    try:
+        await _mr_post("/printer/gcode/script", {"script": line},
+                       timeout=30.0)
+    except httpx.HTTPStatusError as e:
+        raise RuntimeError("print preferences not accepted: %s"
+                           % (e.response.text or "").strip()[:300])
+    except httpx.HTTPError as e:
+        raise RuntimeError(f"moonraker: {e}")
+    _trace.info("print preferences sent: %s", line)
 
-def _flow_cal_block(lines: list) -> tuple:
-    """(insert_index, block_lines) for the relocated flow calibration, or
-    (None, []) when the file has no auto-load block to anchor on (then the
-    slicer's lines stay where they are = stock placement).
 
-    One T<h> A0 + FLOW_CALIBRATE pair per PHYSICAL head the processed file
-    actually prints with (bare T lines), NOT the stock SM_PRINT_FLOW_
-    CALIBRATE wrapper: that wrapper skips heads stock believes unused, and
-    stock derives 'used' from the slicer header's per-LOGICAL-T grams via
-    its map table - which no longer matches the physical heads after our
-    remap (issue #115 file: head 0 printed but read as unused). The pair
-    is exactly what the wrapper runs internally (print_stats.py). Ends by
-    re-selecting the tool the start gcode had selected before the block,
-    mirroring stock's own re-select after its calibration, because the
-    prime line follows right after the block with the active tool."""
-    end_idx = None
-    initial = None
-    heads = set()
-    for i, line in enumerate(lines):
-        m = _BARE_T_RE.match(line)
-        if m:
-            h = int(m.group(1))
-            if 0 <= h <= 3:
-                heads.add(h)
-                if end_idx is None:
-                    initial = h
-            continue
-        if end_idx is None and _AUTO_LOAD_END_RE.match(line):
-            end_idx = i
-    if end_idx is None or not heads:
-        return None, []
-    if initial is None:
-        initial = min(heads)
-    block = ["; multiACE preflight: flow calibration (moved behind the "
-             "auto-load, heads loaded)\n"]
-    # Start tool LAST: the block ends with the head the start line needs
-    # already in the gripper, so the closing re-select is a no-op instead
-    # of one more tool change.
-    order = sorted(h for h in heads if h != initial) + \
-        ([initial] if initial in heads else [])
-    for h in order:
-        block.append("T%d A0\n" % h)
-        block.append("FLOW_CALIBRATE EXTRUDER=%d\n" % h)
-    block.append("T%d\n" % initial)
-    block.append("; multiACE preflight: flow calibration end\n")
-    return end_idx + 1, block
+async def _file_print_prefs(path: str):
+    """The preference command the marker of a gcode file asks for (path
+    relative to the gcodes root), or None. Reads only the file's head."""
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            async with client.stream(
+                    "GET", f"{MOONRAKER_URL}/server/files/gcodes/"
+                    + urllib.parse.quote(path),
+                    headers={"Range": "bytes=0-2047"}) as r:
+                if r.status_code >= 400:
+                    return None
+                head = b""
+                async for chunk in r.aiter_bytes():
+                    head += chunk
+                    if len(head) >= 2048:
+                        break
+    except Exception as e:
+        # Reading the marker must never keep a file from starting.
+        _trace.info("print preferences marker of %s not read: %s", path, e)
+        return None
+    return preflight_core.read_print_prefs(
+        head[:2048].decode("utf-8", "replace"))
 
-def _prepend_print_prefs(in_path: str, out_path: str,
-                         bed_mesh: bool = False, camera: bool = False,
-                         flow_cal: bool = False) -> None:
-    """Stream-copy in_path to out_path with the print-preference line
-    prepended at the very top (before the start gcode's calibration).
-    Any SET_PRINT_PREFERENCES the slicer already emits is commented out
-    so it can't override ours from further down the file. With flow_cal
-    the slicer's SM_PRINT_FLOW_CALIBRATE lines are commented out and the
-    calibration is re-emitted behind the auto-load block (see
-    _flow_cal_block); the file is read twice for that (anchor + heads),
-    still streamed on the write side."""
-    ins_idx, block = None, []
-    if flow_cal:
-        with open(in_path, "r", encoding="utf-8", errors="replace") as src:
-            ins_idx, block = _flow_cal_block(src.readlines())
-    with open(out_path, "w", encoding="utf-8", errors="replace") as out:
-        out.write("; multiACE preflight: print preferences\n")
-        out.write(_print_prefs_line(bed_mesh, camera, flow_cal) + "\n")
-        with open(in_path, "r", encoding="utf-8", errors="replace") as src:
-            for i, line in enumerate(src):
-                if ins_idx is not None and i == ins_idx:
-                    out.writelines(block)
-                if line.lstrip().upper().startswith("SET_PRINT_PREFERENCES"):
-                    out.write("; multiACE disabled: " + line.lstrip())
-                    continue
-                if ins_idx is not None and _FLOW_CAL_LINE_RE.match(line):
-                    out.write("; multiACE moved: " + line.lstrip())
-                    continue
-                out.write(line)
-            if ins_idx is not None and ins_idx >= i + 1:
-                out.writelines(block)
+
+async def _start_print_file(path: str) -> None:
+    """Start a file that is already on the printer; a preflight marker in
+    it gets its print preferences sent first."""
+    line = await _file_print_prefs(path)
+    if line:
+        try:
+            await _send_print_prefs(line)
+        except RuntimeError as e:
+            raise HTTPException(status_code=409, detail=str(e))
+    await _mr_post("/printer/print/start", {"filename": path})
 
 def _prune_old_jobs() -> None:
     now = time.time()
@@ -1492,7 +2596,14 @@ async def _run_preflight_pipeline(job_id: str, token: str, mode: str,
                                   head_assignment: dict | None = None,
                                   head_plan: str = "loadout",
                                   flow_cal: bool = False,
-                                  head_copies: dict | None = None) -> None:
+                                  head_copies: dict | None = None,
+                                  queue: bool = False,
+                                  queue_snapshot: dict | None = None,
+                                  queue_replaces: str | None = None,
+                                  deliver: str = "print",
+                                  head_scope: str = "all",
+                                  eject: list | None = None,
+                                  queue_need: dict | None = None) -> None:
     state = _PREFLIGHT_JOBS[job_id]
     pp = _load_post_processor()
     src = _PREFLIGHT_DIR / (token + ".gcode")
@@ -1512,20 +2623,27 @@ async def _run_preflight_pipeline(job_id: str, token: str, mode: str,
 
         live_slots = await _live_slots_async()
         if mode == "head":
+            # 'head' names the assignment pipeline. In multi mode it runs
+            # on the multi topology (slot N feeds head N), so the printer's
+            # own mode stays in the context.
             head_ctx = await _head_mode_context()
-            head_ctx["mode"] = "head"
+            if head_ctx.get("mode") != "multi":
+                head_ctx["mode"] = "head"
         else:
             head_ctx = {"mode": "multi"}
         # Pickup-Cleaning is a global setting (both modes): the rewrite stamps
         # ACE_PICKUP_CLEAN after bare-T picks with no cleaning move only when it
         # is on (the runtime command also no-ops unless enabled). Read from the
         # live state that _parse_state surfaces.
-        if "pickup_cleaning" not in head_ctx:
+        if "pickup_cleaning" not in head_ctx or "purge_floor" not in head_ctx:
             try:
-                head_ctx["pickup_cleaning"] = bool(_parse_state(
-                    await _query_state_gated()).get("pickup_cleaning"))
+                _st = _parse_state(await _query_state_gated())
             except Exception:
-                head_ctx["pickup_cleaning"] = False
+                _st = {}
+            head_ctx.setdefault("pickup_cleaning",
+                                bool(_st.get("pickup_cleaning")))
+            head_ctx.setdefault("purge_floor",
+                                _int_or(_st.get("purge_floor", 0), 0))
 
         # The rewrite pipeline (apply_remap -> rewrite -> inject_auto_load, the
         # head-mode variants and the slicer/optimize/layer dispatch) lives in
@@ -1533,14 +2651,22 @@ async def _run_preflight_pipeline(job_id: str, token: str, mode: str,
         # it off the event loop; it ping-pongs tmp_a/tmp_b and returns the final
         # path (the material-availability check + infeasible-plan raises happen
         # inside, surfacing as RuntimeError just like before).
+        # Restore marks: the finished file carries what it takes to turn
+        # it back into the slicer export (soft: None on an older
+        # post-processor, then the file is written without it).
+        _rj = getattr(preflight_core, "restore_journal", None)
+        journal = _rj(pp) if _rj is not None else None
+        _run = (getattr(preflight_core, "run_journaled", None)
+                or (lambda j, fn, *a, **k: fn(*a, **k)))
         final = await asyncio.to_thread(
-            preflight_core.rewrite_pipeline, pp,
+            _run, journal, preflight_core.rewrite_pipeline, pp,
             src_path=str(src), tmp_a=str(tmp_a), tmp_b=str(tmp_b),
             slicer_colors=slicer_colors, slicer_types=slicer_types,
             num_aces=num_aces, live_slots=live_slots, head_ctx=head_ctx,
             mode=mode, remap_override=remap_override,
             head_assignment=head_assignment, head_plan=head_plan,
             fuzzy=_PREFLIGHT_FUZZY, meta=meta, head_copies=head_copies,
+            head_scope=head_scope,
             set_stage=lambda s, p: _set_stage(state, s, p),
             stage_cb=lambda base, span: _stage_progress(state, base, span))
         cur = Path(final)
@@ -1549,14 +2675,69 @@ async def _run_preflight_pipeline(job_id: str, token: str, mode: str,
         if bed_mesh or camera or flow_cal:
             _set_stage(state, "print_prefs", 84.0)
             await asyncio.to_thread(
-                _prepend_print_prefs, str(cur), str(nxt), bed_mesh, camera,
-                flow_cal)
+                _run, journal, _prepend_print_prefs, str(cur), str(nxt),
+                bed_mesh, camera, flow_cal)
             cur, nxt = nxt, cur
 
+        ej = preflight_core.eject_slots(eject)
+        unload_after = preflight_core.eject_wants_unload(eject)
+        eject_all = preflight_core.eject_wants_all(eject)
+        if ej or unload_after or eject_all:
+            await asyncio.to_thread(
+                _run, journal, preflight_core.append_eject, str(cur), str(nxt),
+                ej, unload_after, eject_all)
+            cur, nxt = nxt, cur
+
+        if journal is not None:
+            done = Path(await asyncio.to_thread(
+                preflight_core.finish_restore, journal, str(src), str(cur),
+                str(nxt)))
+            if done != cur:
+                cur, nxt = done, cur
+            elif getattr(journal, "failed", None):
+                _trace.info("preflight %s: no restore marks (%s)",
+                            job_id, journal.failed)
+
+        prefs_line = (_print_prefs_line(bed_mesh, camera, flow_cal)
+                      if (bed_mesh or camera or flow_cal) else None)
+
+        if deliver == "return":
+            # The caller starts the file itself, shortly after: the
+            # preferences go to Klipper now. A refusal (a print is running)
+            # is logged, the file is still handed out.
+            if prefs_line:
+                try:
+                    await _send_print_prefs(prefs_line)
+                except RuntimeError as e:
+                    _trace.info("print preferences for a returned file: %s", e)
+            # The caller (a slicer plugin) fetches the rewritten file and
+            # sends it itself: nothing goes to Moonraker. Kept under the job
+            # id until it is fetched or the job is pruned.
+            out = _PREFLIGHT_DIR / (job_id + ".out.gcode")
+            await asyncio.to_thread(os.replace, str(cur), str(out))
+            state["tmp_out"] = str(out)
+            state["size"] = out.stat().st_size
+            _set_stage(state, "done", 100.0)
+            state["filename"] = safe_name
+            state["mode"]     = mode
+            state["done"]     = True
+            return
+
         _set_stage(state, "upload", 85.0)
+        upload_name = safe_name
+        payload = {"root": "gcodes", "print": "true"}
+        if prefs_line and not queue:
+            # Before the upload starts the print; a queued file gets them
+            # from its marker when it is started.
+            await _send_print_prefs(prefs_line)
+        if queue:
+            # Staged, not started: parked under its own folder with a unique
+            # name, so two preparations of the same file never overwrite
+            # each other.
+            upload_name = f"{uuid.uuid4().hex[:12]}_{safe_name}"
+            payload = {"root": "gcodes", "path": _QUEUE_DIR, "print": "false"}
         with open(cur, "rb") as fh:
-            files = {"file": (safe_name, fh, "application/octet-stream")}
-            payload = {"root": "gcodes", "print": "true"}
+            files = {"file": (upload_name, fh, "application/octet-stream")}
             try:
                 async with httpx.AsyncClient(timeout=600.0) as client:
                     r = await client.post(
@@ -1569,6 +2750,17 @@ async def _run_preflight_pipeline(job_id: str, token: str, mode: str,
                                    f"{e.response.text}")
             except httpx.HTTPError as e:
                 raise RuntimeError(f"moonraker: {e}")
+
+        if queue:
+            used_slots = await asyncio.to_thread(
+                preflight_core.used_ace_slots_file, str(cur))
+            try:
+                await _queue_enqueue(safe_name, f"{_QUEUE_DIR}/{upload_name}",
+                                     mode, used_slots, queue_snapshot,
+                                     replaces=queue_replaces, original_src=src,
+                                     **({"need": queue_need} if queue_need else {}))
+            except HTTPException as e:
+                raise RuntimeError(str(e.detail))
 
         _set_stage(state, "done", 100.0)
         state["filename"] = safe_name
@@ -1594,6 +2786,11 @@ class _PreflightPrint(BaseModel):
     bed_mesh: bool = False
     camera:   bool = False
     flow_cal: bool = False
+    # After the print: slots to eject, [[ace, slot], ...] or ["a_s", ...],
+    # each an ACE_EJECT line after the end of the print; or ["unload"] =
+    # one ACE_UNLOAD_ALL_HEADS (the spools stay in the MMUs); or ["all"] =
+    # one ACE_EJECT_ALL (skips locked slots, parallel on an ace2k).
+    eject: list | None = None
     # Optional explicit slicer-T -> synthetic-T remap (ace*4+slot), set by the
     # web when the user manually reassigns slots in the slicer plan. When given
     # for mode=="slicer" the pipeline uses it verbatim instead of re-running the
@@ -1609,11 +2806,32 @@ class _PreflightPrint(BaseModel):
     # print - "loadout" (as loaded, uses head_assignment), "optimize" or "layer"
     # (proposed loadout, recomputed server-side; head_assignment ignored).
     head_plan: str = "loadout"
+    # optimize / layer / color only: "reorder" plans on the loaded spools,
+    # "all" (default, also for an older frontend) is the load proposal over
+    # every slot.
+    head_scope: str = "all"
     # Head-mode loadout only: the colour copies the preview used, as
     # {slicer-T: [target_id, ...]} - sent verbatim so the print's per-event
     # head choice matches the previewed swap count. None (older frontend)
     # -> the pipeline detects them from the loaded slots itself.
     head_copies: dict[str, list[str]] | None = None
+    # The estimate the preview showed, kept with a queued file (see
+    # _queue_snapshot). Ignored unless queue is set.
+    estimate: Any = None
+    swaps: Any = None
+    # Queue only: grams the file takes from each target, {"slot-A-S": g,
+    # "feeder-N": g} (see _queue_need).
+    need: Any = None
+    # Stage the rewritten file in the print queue instead of starting it.
+    queue: bool = False
+    # Queue only: id of the entry this one replaces (Reassign). The old
+    # entry, its staged file and its stored original go once the new one is
+    # in.
+    replaces: str | None = None
+    # "print" (default): upload the rewritten file to Moonraker and start it.
+    # "return": keep it for one GET /api/preflight/result, nothing is
+    # uploaded or started. Not combinable with queue.
+    deliver: str = "print"
 
 @app.post("/api/preflight/print")
 async def preflight_print(req: _PreflightPrint) -> dict:
@@ -1621,6 +2839,11 @@ async def preflight_print(req: _PreflightPrint) -> dict:
         raise HTTPException(status_code=400, detail="invalid mode")
     if not re.fullmatch(r"[0-9a-f]{32}", req.token or ""):
         raise HTTPException(status_code=400, detail="invalid token")
+    if req.deliver not in ("print", "return"):
+        raise HTTPException(status_code=400, detail="invalid deliver")
+    if req.deliver == "return" and req.queue:
+        raise HTTPException(status_code=400,
+                            detail="deliver=return cannot be queued")
     gpath = _PREFLIGHT_DIR / (req.token + ".gcode")
     npath = _PREFLIGHT_DIR / (req.token + ".name")
     if not gpath.is_file():
@@ -1639,15 +2862,21 @@ async def preflight_print(req: _PreflightPrint) -> dict:
         "error":    None,
         "filename": safe_name,
         "mode":     req.mode,
+        "deliver":  req.deliver,
         "ts":       time.time(),
     }
     head_plan = req.head_plan if req.head_plan in (
-        "loadout", "optimize", "layer") else "loadout"
+        "loadout", "optimize", "layer", "color") else "loadout"
     asyncio.create_task(_run_preflight_pipeline(
         job_id, req.token, req.mode, safe_name, req.bed_mesh, req.camera,
         req.remap, req.head_assignment, head_plan, req.flow_cal,
-        req.head_copies))
-    return {"job_id": job_id, "filename": safe_name, "mode": req.mode}
+        req.head_copies, req.queue,
+        _queue_snapshot(req.estimate, req.swaps) if req.queue else None,
+        req.replaces if req.queue else None, req.deliver,
+        preflight_core.plan_scope(req.head_scope), req.eject,
+        _queue_need(req.need) if req.queue else None))
+    return {"job_id": job_id, "filename": safe_name, "mode": req.mode,
+            "deliver": req.deliver}
 
 @app.get("/api/preflight/print/status")
 async def preflight_print_status(job_id: str) -> dict:
@@ -1663,7 +2892,39 @@ async def preflight_print_status(job_id: str) -> dict:
         "error":   state.get("error"),
         "filename": state.get("filename"),
         "mode":    state.get("mode"),
+        "deliver": state.get("deliver", "print"),
+        # deliver=return only: the rewritten file waits for one fetch.
+        "result":  bool(state.get("tmp_out")),
+        "size":    state.get("size"),
     }
+
+@app.get("/api/preflight/result")
+async def preflight_result(job_id: str) -> FileResponse:
+    """The rewritten file of a deliver=return job, served once: the file and
+    the job entry go after the response is sent."""
+    state = _PREFLIGHT_JOBS.get(job_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if state.get("deliver") != "return":
+        raise HTTPException(status_code=409,
+                            detail="job was not started with deliver=return")
+    if not state.get("done"):
+        raise HTTPException(status_code=409, detail="job not finished")
+    if state.get("error"):
+        raise HTTPException(status_code=409, detail=state["error"])
+    out = state.get("tmp_out")
+    if not out or not Path(out).is_file():
+        raise HTTPException(status_code=410, detail="result already fetched")
+    # Claimed before the response starts, so a second request cannot get it.
+    state["tmp_out"] = None
+
+    def _drop() -> None:
+        try: Path(out).unlink()
+        except Exception: pass
+
+    return FileResponse(out, media_type="text/plain; charset=utf-8",
+                        filename=state.get("filename") or "print.gcode",
+                        background=BackgroundTask(_drop))
 
 @app.get("/api/preflight/pysrc")
 async def preflight_pysrc() -> dict:
@@ -1678,11 +2939,18 @@ async def preflight_pysrc() -> dict:
     if not core_src.is_file():
         raise HTTPException(status_code=503,
                             detail="preflight_core not installed")
+    cost_src = _swap_cost_path()
     try:
-        return {
+        out = {
             "postprocess": pp_src.read_text(encoding="utf-8"),
             "core":        core_src.read_text(encoding="utf-8"),
         }
+        # swap_cost is optional on purpose: an install that predates it still
+        # gets a working preflight, just without the estimate. Adding a
+        # module here means adding it to the worker's init too.
+        if cost_src is not None:
+            out["swap_cost"] = cost_src.read_text(encoding="utf-8")
+        return out
     except Exception as exc:
         raise HTTPException(status_code=503,
                             detail=f"cannot read sources: {exc}")
@@ -1698,6 +2966,13 @@ async def preflight_livedata() -> dict:
     return {
         "live_slots": live_slots,
         "head_ctx":   head_ctx,
+        # What "eject all after the print" winds out (every occupied slot
+        # of a connected unit, minus the eject lock; same rule as the web
+        # preflight's ejectSpools) and the locked slots themselves.
+        **(await _eject_live_async()),
+        # The estimate's inputs, read fresh from ace.cfg on every run: the
+        # worker outlives many preflights in one tab.
+        "cost_params": _swap_cost_params(),
     }
 
 _cfg_scalar_cache: dict = {"mtime": 0.0, "values": {}}
@@ -1736,35 +3011,44 @@ def _read_display_index_base() -> int:
 # Former shipped [ace] update_url_base (static mirror), read as unset.
 _LEGACY_UPDATE_URL_BASE = "https://postapocalyptic-diy.com/software/updates"
 
+# Enhanced 2.0 update policy: own releases only for future installs.
+# Upstream is informational. Applying is blocked until verified
+# backup and rollback are implemented and tested.
+_ENHANCED_UPDATE_REPO = "atikturk/multiace-enhanced"
+_ENHANCED_UPSTREAM_REPO = "decay71/multiACE"
+_ENHANCED_UPDATE_APPLY_READY = False
+
 
 def _read_update_cfg() -> dict[str, str]:
-    """Pull update_repo, update_prerelease and update_url_base from
-    ace.cfg so the Web backend uses the same source as the gcode
-    ACE_UPDATE_* commands. Falls back to defaults if the cfg isn't
-    parseable or keys are missing."""
-    repo = "decay71/multiACE"
+    """Enhanced update policy: fixed release source.
+
+    Only the prerelease preference is read from ace.cfg.
+    Repository and mirror overrides are deliberately ignored.
+    """
     prerelease = "0"
-    url_base = ""
+
     try:
-        text = Path(_resolve_cfg_path()).read_text(encoding="utf-8")
-        main, _per_ace = _extract_params(text)
-        if "update_repo" in main and main["update_repo"]:
-            repo = main["update_repo"]
-        v = main.get("update_prerelease", "").strip().lower()
-        if v in ("true", "1", "yes", "on"):
+        cfg_text = Path(
+            _resolve_cfg_path()
+        ).read_text(encoding="utf-8")
+
+        main, _per_ace = _extract_params(cfg_text)
+
+        value = str(
+            main.get("update_prerelease", "")
+        ).strip().lower()
+
+        if value in ("true", "1", "yes", "on"):
             prerelease = "1"
-        if "update_url_base" in main and main["update_url_base"]:
-            url_base = main["update_url_base"].strip()
-        # The old shipped static mirror counts as unset: updates come from
-        # GitHub without anyone editing ace.cfg (same rule as ace.py).
-        if url_base.rstrip("/").lower() == _LEGACY_UPDATE_URL_BASE:
-            url_base = ""
+
     except Exception:
+        # A missing or malformed config cannot redirect the source.
         pass
+
     return {
-        "MULTIACE_UPDATE_REPO":      repo,
+        "MULTIACE_UPDATE_REPO": _ENHANCED_UPDATE_REPO,
         "MULTIACE_UPDATE_PRERELEASE": prerelease,
-        "MULTIACE_UPDATE_URL_BASE":  url_base,
+        "MULTIACE_UPDATE_URL_BASE": "",
     }
 
 async def _run_update_script(args: list[str], timeout: float) -> dict:
@@ -1859,7 +3143,7 @@ async def preflight_inbox_put(file: UploadFile = File(...)) -> dict:
                 if not first:
                     first = chunk
                     for marker in _INBOX_PROCESSED_MARKERS:
-                        if marker in first:
+                        if marker in first and not _inbox_restorable(first):
                             raise HTTPException(
                                 status_code=409,
                                 detail=("this file is already multiACE-"
@@ -1916,6 +3200,13 @@ async def update_status() -> dict:
     return {
         "managed": MULTIACE_MANAGED,
         "owner": "platform" if MULTIACE_MANAGED else "multiACE",
+        "enhanced_repo": _ENHANCED_UPDATE_REPO,
+        "upstream_repo": _ENHANCED_UPSTREAM_REPO,
+        "apply_ready": _ENHANCED_UPDATE_APPLY_READY,
+        "apply_block_reason": (
+            "" if _ENHANCED_UPDATE_APPLY_READY
+            else "verified_backup_and_rollback_pending"
+        ),
     }
 
 @app.post("/api/update/apply")
@@ -1925,6 +3216,13 @@ async def update_apply(force: bool = False) -> dict:
         raise HTTPException(
             status_code=409,
             detail="multiACE updates are managed by the platform.",
+        )
+
+    if not _ENHANCED_UPDATE_APPLY_READY:
+        raise HTTPException(
+            status_code=409,
+            detail="Enhanced update apply blocked: verified backup and "
+                   "rollback are not ready.",
         )
 
     if not _DEBUG_FLAG_PATH.exists():
@@ -2097,6 +3395,1410 @@ async def fluidd_camera() -> dict:
         raise HTTPException(status_code=502,
                             detail=f"moonraker: {e}")
 
+WEBCAM_BASE = os.environ.get("MULTIACE_WEBCAM_BASE", "")
+
+def _webcam_base() -> str:
+    """Where a relative camera URL ('/webcam/?action=stream') points.
+
+    Moonraker stores those relative to the printer's own web root, not to
+    Moonraker's port, so strip the port off MOONRAKER_URL rather than
+    reusing it whole."""
+    if WEBCAM_BASE:
+        return WEBCAM_BASE.rstrip("/")
+    m = re.match(r"^(https?)://([^/:]+)", MOONRAKER_URL)
+    if not m:
+        return "http://127.0.0.1"
+    return f"{m.group(1)}://{m.group(2)}"
+
+def _abs_webcam_url(url: str) -> str:
+    if not url:
+        return ""
+    if url.startswith(("http://", "https://")):
+        return url
+    return f"{_webcam_base()}/{url.lstrip('/')}"
+
+def _webcam_kind(service: str) -> str:
+    svc = service.lower()
+    if svc == "iframe":
+        return "iframe"
+    if "webrtc" in svc:
+        return "webrtc"
+    return "mjpeg"
+
+def _iframe_url(url: str) -> str:
+    """An iframe camera is a page the BROWSER loads, so it keeps a
+    relative URL relative to the printer's web root (same host as this
+    UI behind nginx) instead of the backend's view of the host."""
+    if url.startswith(("http://", "https://")):
+        return url
+    return "/" + url.lstrip("/")
+
+async def _list_webcams() -> tuple[list, str]:
+    """Every camera the Control tab can show, in Moonraker's order.
+
+    Our own Fluidd panel entry is never listed: it is an iframe pointing
+    back at this UI, and embedding it in the UI's own page would be a
+    mirror tunnel rather than a camera. Disabled and URL-less entries are
+    skipped too. Returns (cameras, reason-if-none)."""
+    try:
+        listing = await _mr_get("/server/webcams/list")
+    except Exception as e:
+        # httpx timeouts have an empty message: name the error then.
+        return [], f"moonraker: {str(e) or type(e).__name__}"
+    out = []
+    for cam in (listing.get("result") or {}).get("webcams") or []:
+        name = str(cam.get("name", ""))
+        if name.strip().lower() == FLUIDD_CAMERA_NAME.lower():
+            continue
+        if cam.get("enabled") is False:
+            continue
+        stream = str(cam.get("stream_url") or "")
+        if not stream:
+            continue
+        service = str(cam.get("service") or "mjpegstreamer")
+        kind = _webcam_kind(service)
+        out.append({
+            "available": True,
+            "name": name,
+            "service": service,
+            "kind": kind,
+            "webrtc": kind == "webrtc",
+            "stream_url": (_iframe_url(stream) if kind == "iframe"
+                           else _abs_webcam_url(stream)),
+            "snapshot_url": _abs_webcam_url(str(cam.get("snapshot_url") or "")),
+            "aspect_ratio": cam.get("aspect_ratio") or "16:9",
+        })
+    return out, ("" if out else "no camera configured in Moonraker")
+
+async def _resolve_webcam(
+    name: str = "", *, listed: tuple[list, str] | None = None
+) -> dict:
+    """The camera called `name`, else the first real one.
+
+    The default prefers a streamed camera over an iframe page; an
+    unknown name (camera removed or renamed in Fluidd) falls back to the
+    default instead of failing, so a stale browser choice heals itself.
+    """
+    cams, reason = await _list_webcams() if listed is None else listed
+    if not cams:
+        return {"available": False, "reason": reason}
+    want = (name or "").strip().lower()
+    if want:
+        for cam in cams:
+            if cam["name"].strip().lower() == want:
+                return cam
+    for cam in cams:
+        if cam["kind"] != "iframe":
+            return cam
+    return cams[0]
+
+@app.get("/api/webcam/info")
+async def webcam_info(request: Request, cam: str = "") -> dict:
+    if _mock_enabled(request):
+        return {**(_mock_load("mock_webcam.json") or {"available": False,
+                                                      "reason": "no fixture"}),
+                "mock": True}
+    listed = await _list_webcams()
+    cams, _ = listed
+    info = dict(await _resolve_webcam(cam, listed=listed))
+    # The picker's list: names and kinds only, never addresses.
+    info["cameras"] = [{"name": c["name"], "kind": c["kind"]} for c in cams]
+    if info.get("available") and info.get("kind") == "iframe":
+        # An iframe page is loaded by the browser itself; there is no
+        # stream to proxy.
+        info["iframe_url"] = info.pop("stream_url", "")
+        info.pop("snapshot_url", None)
+    elif info.get("available"):
+        # The browser always goes through our proxy: the camera may live
+        # on a host/port the UI's origin cannot reach, and https pages
+        # refuse plain-http streams. The path is relative to the client's
+        # own API base (the UI is mounted at /multiace behind nginx but
+        # at / on the dev server).
+        # A WebRTC camera (camera-streamer) has no MJPEG stream: the media
+        # travels browser-to-camera over ICE, and only the signalling goes
+        # through us.
+        if info["webrtc"]:
+            info["signal_path"] = "/api/webcam/webrtc-signal"
+        else:
+            info["proxy_path"] = "/api/webcam/stream"
+        info["snapshot_path"] = "/api/webcam/snapshot"
+        info.pop("stream_url", None)
+        info.pop("snapshot_url", None)
+    return info
+
+@app.get("/api/webcam/stream")
+async def webcam_stream(request: Request, cam: str = ""):
+    """Pipe the camera's MJPEG stream through this service."""
+    from fastapi.responses import StreamingResponse
+
+    if _mock_enabled(request):
+        raise HTTPException(503, "webcam stream unavailable in mock mode")
+    info = await _resolve_webcam(cam)
+    if not info.get("available") or info.get("kind") != "mjpeg":
+        raise HTTPException(503, info.get("reason") or "no MJPEG webcam")
+
+    client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=None))
+    try:
+        upstream = await client.send(
+            client.build_request("GET", info["stream_url"]), stream=True)
+        upstream.raise_for_status()
+    except httpx.HTTPError as e:
+        await client.aclose()
+        raise HTTPException(502, f"webcam: {e}")
+
+    async def _pump():
+        try:
+            async for chunk in upstream.aiter_raw():
+                yield chunk
+        except httpx.HTTPError:
+            return
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    ctype = upstream.headers.get(
+        "content-type", "multipart/x-mixed-replace; boundary=boundarydonotcross")
+    return StreamingResponse(_pump(), media_type=ctype,
+                             headers={"Cache-Control": "no-store"})
+
+@app.post("/api/webcam/webrtc-signal")
+async def webcam_webrtc_signal(request: Request, cam: str = "") -> dict:
+    """Relay one leg of the browser<->camera SDP handshake.
+
+    camera-streamer sends no CORS headers and answers OPTIONS with 501, so
+    a browser POST straight to it is blocked at the preflight. From the
+    browser's side this is same-origin; httpx talks to the camera directly,
+    where CORS does not apply."""
+    if _mock_enabled(request):
+        raise HTTPException(503, "webrtc signalling unavailable in mock mode")
+    info = await _resolve_webcam(cam)
+    if not info.get("available") or not info.get("webrtc"):
+        raise HTTPException(503, info.get("reason") or "no WebRTC camera")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "invalid JSON")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.post(info["stream_url"], json=body)
+            r.raise_for_status()
+            return r.json()
+    except (httpx.HTTPError, ValueError) as e:
+        raise HTTPException(502, f"webrtc signal: {e}")
+
+@app.get("/api/webcam/snapshot")
+async def webcam_snapshot(request: Request, cam: str = ""):
+    if _mock_enabled(request):
+        raise HTTPException(503, "webcam snapshot unavailable in mock mode")
+    info = await _resolve_webcam(cam)
+    url = info.get("snapshot_url") or ""
+    if not info.get("available") or not url:
+        raise HTTPException(503, info.get("reason") or "no webcam snapshot")
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.get(url)
+            r.raise_for_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"webcam: {e}")
+    return Response(content=r.content,
+                    media_type=r.headers.get("content-type", "image/jpeg"),
+                    headers={"Cache-Control": "no-store"})
+
+CONSOLE_BUFFER_MAX = int(os.environ.get("MULTIACE_CONSOLE_BUFFER", "300"))
+_console_lines: deque = deque(maxlen=CONSOLE_BUFFER_MAX)
+_next_console_id = 0
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+def _console_text(text: str) -> str:
+    """Klipper messages from some modules carry colour markup (Fluidd
+    renders it); the console shows plain text."""
+    return html.unescape(_HTML_TAG_RE.sub("", text))
+
+def _console_kind(text: str) -> str:
+    s = (text or "").strip()
+    body = s[3:].strip() if s.startswith("// ") else s
+    if body.startswith("!!") or "Error:" in body:
+        return "error"
+    if s.startswith("//"):
+        return "response"
+    return "command"
+
+def _record_console_line(text: str) -> dict | None:
+    """Append one Klipper console line to the ring buffer.
+
+    Fed by the Moonraker websocket that already powers the error
+    notifications, so the console costs no extra printer polling."""
+    global _next_console_id
+    if not isinstance(text, str) or not text.strip():
+        return None
+    text = _console_text(text)
+    if not text.strip():
+        return None
+    _next_console_id += 1
+    line = {"id": _next_console_id, "ts": time.time(),
+            "msg": text.rstrip(), "kind": _console_kind(text)}
+    _console_lines.append(line)
+    return line
+
+_console_seeded = False
+_console_seed_lock = asyncio.Lock()
+
+async def _seed_console_from_gcode_store() -> None:
+    """Backfill the buffer from Moonraker's own history, once, so a freshly
+    started backend does not show an empty console.
+
+    Live lines that arrived before the first view are part of that history
+    too, so the history replaces them; only lines newer than the request
+    are kept, because the history cannot contain those yet."""
+    global _next_console_id, _console_seeded
+    async with _console_seed_lock:
+        if _console_seeded:
+            return
+        started = time.time()
+        try:
+            data = await _mr_get(f"/server/gcode_store?count={CONSOLE_BUFFER_MAX}")
+        except Exception:
+            return
+        entries = (data.get("result") or {}).get("gcode_store") or []
+        newer = [ln for ln in _console_lines if ln["ts"] >= started]
+        _console_lines.clear()
+        for e in entries:
+            msg = e.get("message")
+            if not msg:
+                continue
+            msg = _console_text(str(msg))
+            if not msg.strip():
+                continue
+            _next_console_id += 1
+            _console_lines.append({
+                "id": _next_console_id,
+                "ts": float(e.get("time") or time.time()),
+                "msg": msg.rstrip(),
+                "kind": ("command" if e.get("type") == "command"
+                         else _console_kind(msg)),
+            })
+        for ln in newer:
+            _next_console_id += 1
+            ln["id"] = _next_console_id
+            _console_lines.append(ln)
+        _console_seeded = True
+
+@app.get("/api/console-logs")
+async def console_logs(request: Request, lines: int = 100,
+                       since_id: int = 0) -> dict:
+    """Recent console lines, read only. `since_id` returns only what is
+    newer, so a poller stays incremental."""
+    n = max(1, min(int(lines or 100), CONSOLE_BUFFER_MAX))
+    if _mock_enabled(request):
+        mock = _mock_load("mock_console.json") or {"lines": []}
+        out = [ln for ln in mock.get("lines", []) if ln.get("id", 0) > since_id]
+        return {"lines": out[-n:], "mock": True}
+    if not _console_seeded:
+        await _seed_console_from_gcode_store()
+    out = [ln for ln in _console_lines if ln["id"] > since_id]
+    return {"lines": out[-n:], "buffer_max": CONSOLE_BUFFER_MAX}
+
+
+class _ConsoleCommandPayload(BaseModel):
+    script: str
+
+@app.post("/api/console")
+async def console_send(request: Request, req: _ConsoleCommandPayload) -> dict:
+    """Send one console command through Moonraker."""
+    script = req.script.strip()
+    if not script or len(script) > 512 or "\n" in req.script or "\r" in req.script:
+        raise HTTPException(400, "Invalid console command")
+
+    # A process running in demo mode must never send real G-code,
+    # even when a request explicitly contains ?mock=0.
+    if MOCK_MODE:
+        return {"ok": True, "mock": True}
+
+    try:
+        await _mr_post("/printer/gcode/script", {"script": script},
+                       timeout=180.0)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            exc.response.status_code,
+            f"moonraker: {exc.response.text[:500]}"
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"moonraker: {exc}")
+
+    return {"ok": True, "mock": False}
+
+# ---------------------------------------------------------------------------
+# Live print control: verbs, not G-code
+# ---------------------------------------------------------------------------
+#
+# The Control tab does what tapping the printer's own screen does mid-print.
+# Nothing here forwards a string from the browser: each request is a verb
+# from a fixed list plus a number, and the number is clamped SERVER-side, so
+# a stale page, a curl or a slider that fires an out-of-range value on touch
+# all land on the same ceiling.
+
+#: Verb -> (min, max). Speed, fan, pause/resume/cancel are not hardware
+#: risks (worst case: a ruined print). Flow and the heaters are: M221 at a
+#: high value is sustained over-extrusion, and a temperature above the
+#: material's range carbonises filament in the melt zone.
+PRINT_CONTROL_RANGES = {
+    "speed": (25.0, 300.0),
+    "flow":  (75.0, 125.0),
+    "fan":   (0.0, 100.0),
+    "light": (0.0, 100.0),
+    "exhaust": (0.0, 100.0),
+    "inner":   (0.0, 100.0),
+}
+
+#: The printer's own chamber light: a single white channel, driven with
+#: SET_LED. Not every Klipper printer has one, so the verb checks for it.
+CHAMBER_LED = "led cavity_led"
+
+#: Snapmaker's enclosure: the `purifier` object drives the exhaust and inner
+#: fans and has its own attach detection (power_detected). The cavity
+#: temperature sensor is part of the printer itself and reads without an
+#: enclosure too.
+PURIFIER = "purifier"
+CAVITY_SENSOR = "temperature_sensor cavity"
+
+#: Stock's AI camera check. It needs the chamber light, which stock turns on
+#: itself at DEFECT_DETECTION_START, so the light must not be switched off
+#: while it is watching a print.
+DEFECT_DETECTION = "defect_detection"
+
+#: Z babystep is the damaging control: it moves the nozzle relative to the
+#: bed while printing, and repeated negative steps drive it into the plate.
+#: Discrete steps only (the UI has buttons, never a slider), and a
+#: cumulative floor, because the situation where a user keeps pressing
+#: "down" is the one where the next press does damage.
+BABYSTEP_MAX_STEP_MM = 0.05
+BABYSTEP_MAX_TOTAL_MM = 0.5
+
+#: Fallback heater ceilings, used only when Moonraker's config cannot be
+#: read. Klipper's own max_temp is the real limit and is read from the config.
+DEFAULT_HEATER_LIMITS = {"nozzle": (0.0, 300.0), "bed": (0.0, 120.0)}
+
+_EXTRUDERS = ["extruder"] + ["extruder%d" % i for i in range(1, 4)]
+
+class PrintControl(BaseModel):
+    verb: str
+    value: float | None = None
+
+#: Cumulative babystep for the current print. Reset when a print starts (see
+#: _on_status_update), not on page reload: a reload must not hand back the
+#: other half of the allowance, and printing the same file again is a new
+#: print.
+_babystep_state: dict = {"total": 0.0}
+
+def _clamp(value: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, float(value)))
+
+def _moonraker_error(resp: "httpx.Response") -> str:
+    """Moonraker's own message for a failed request. Its JSON error carries a
+    full Python traceback, which is no use in the panel; the message is."""
+    try:
+        err = resp.json().get("error")
+        if isinstance(err, dict) and err.get("message"):
+            return str(err["message"])
+    except (ValueError, AttributeError):
+        pass
+    return resp.text
+
+_LAST_PRINT_STATUS: dict = {}
+_LAST_PRINT_STATUS_TS: float = 0.0
+
+# TMC driver objects ("tmc2240 stepper_x", ...) read by the Stepper X/Y tiles.
+# Discovered once: the names differ per board (tmc2209/tmc2240/tmc5160).
+_STEPPER_TEMP_OBJECTS: list[str] = []
+
+async def _stepper_temp_objects() -> list[str]:
+    if _STEPPER_TEMP_OBJECTS:
+        return _STEPPER_TEMP_OBJECTS
+    try:
+        data = await _mr_get("/printer/objects/list")
+    except Exception:
+        return []
+    objects = (data.get("result") or {}).get("objects") or []
+    found = [o for o in objects
+             if isinstance(o, str) and o.startswith("tmc") and "stepper_" in o]
+    # Two callers can reach this before the first query returns, and both
+    # would extend the list: dedupe, or every tile is drawn twice.
+    for obj in found:
+        if obj not in _STEPPER_TEMP_OBJECTS:
+            _STEPPER_TEMP_OBJECTS.append(obj)
+    return _STEPPER_TEMP_OBJECTS
+
+def _stepper_axis(obj: str) -> str:
+    """"tmc2240 stepper_x" -> "X"."""
+    return obj.rsplit("_", 1)[-1].upper()
+
+# TMC families with a temperature sensor on the die. Klipper sends a
+# "temperature" key for every TMC object, but a tmc2209 always sends null,
+# so the key alone cannot tell a sensor from a missing one.
+_TEMP_CAPABLE_TMC = ("tmc2130", "tmc2160", "tmc2240", "tmc2660", "tmc5160")
+
+def _stepper_has_sensor(obj: str) -> bool:
+    return obj.split(" ", 1)[0].lower() in _TEMP_CAPABLE_TMC
+
+def _stepper_reports_temperature(obj: str, reading) -> bool:
+    if not isinstance(reading, dict) or "temperature" not in reading:
+        return False
+    # A driver that reported a real value keeps its tile even if the family
+    # is not on the list (a newer board, an older Klipper).
+    return _stepper_has_sensor(obj) or reading.get("temperature") is not None
+
+# Moonraker's temperature_store holds heaters and sensors only, so the driver
+# temperatures get a ring buffer of their own: one small query every few
+# seconds, twenty minutes deep.
+_STEPPER_SAMPLE_S = 5.0
+_STEPPER_HISTORY_MAX = 240
+_STEPPER_HISTORY: dict[str, list] = {}
+
+async def _stepper_temp_sampler() -> None:
+    while True:
+        # The first sample waits a beat: this service starts before Klipper
+        # has finished booting, and nothing needs the buffer that early.
+        await asyncio.sleep(_STEPPER_SAMPLE_S)
+        try:
+            objs = [o for o in await _stepper_temp_objects() if _stepper_has_sensor(o)]
+            if objs:
+                data = await _mr_get(
+                    "/printer/objects/query?"
+                    + "&".join(o.replace(" ", "%20") for o in objs))
+                status = (data.get("result") or {}).get("status") or {}
+                for obj in objs:
+                    reading = status.get(obj) or {}
+                    temp = reading.get("temperature")
+                    if not isinstance(temp, (int, float)):
+                        temp = None
+                    buf = _STEPPER_HISTORY.setdefault(obj, [])
+                    buf.append(temp)
+                    del buf[:-_STEPPER_HISTORY_MAX]
+        except Exception:
+            pass
+
+async def _print_status() -> dict:
+    """Raw Moonraker status for the Control tab. A query of its own, so the
+    shared state poll does not grow for a tab most people have closed.
+
+    Homing-gated like _query_state_gated: while ace.py's homing flag is
+    fresh, the last result is served instead of polling Moonraker, because
+    that I/O competes with the homing probe and bed mesh."""
+    global _LAST_PRINT_STATUS, _LAST_PRINT_STATUS_TS
+    now = time.time()
+    if _homing_active():
+        if _LAST_PRINT_STATUS and (now - _LAST_PRINT_STATUS_TS) <= _STATUS_CACHE_TTL:
+            return _LAST_PRINT_STATUS
+        # No usable cache: wait briefly for the homing window to close.
+        deadline = now + _GATE_WAIT_MAX
+        while _homing_active() and time.time() < deadline:
+            await asyncio.sleep(0.05)
+    objs = ["toolhead", "print_stats", "display_status", "virtual_sdcard",
+            "gcode_move", "fan", "heater_bed", CHAMBER_LED, PURIFIER,
+            CAVITY_SENSOR, DEFECT_DETECTION] + _EXTRUDERS
+    steppers = await _stepper_temp_objects()
+    try:
+        data = await _mr_get("/printer/objects/query?"
+                             + "&".join(o.replace(" ", "%20")
+                                        for o in objs + steppers))
+    except Exception:
+        if not steppers:
+            raise
+        # A Klipper restart can drop an object: forget it and retry once.
+        _STEPPER_TEMP_OBJECTS.clear()
+        data = await _mr_get("/printer/objects/query?"
+                             + "&".join(o.replace(" ", "%20") for o in objs))
+    status = data.get("result", {}).get("status", {}) or {}
+    _LAST_PRINT_STATUS = status
+    _LAST_PRINT_STATUS_TS = time.time()
+    return status
+
+_PRINT_META_TTL = 60.0
+_PRINT_META_CACHE: dict = {}
+# filename -> seconds the start gcode spent before the first layer
+_PRINT_PREP: dict = {}
+
+async def _print_metadata(filename: str) -> dict:
+    """Slicer metadata (layer count, estimated time) for the running job.
+
+    print_stats carries no time estimate, so the control card can only show
+    one by reading the file metadata Moonraker parsed at upload time.
+    """
+    name = (filename or "").strip()
+    if not name:
+        return {}
+    now = time.time()
+    cached = _PRINT_META_CACHE.get(name)
+    if cached and now - cached[0] < _PRINT_META_TTL:
+        return cached[1]
+    try:
+        data = await _mr_get("/server/files/metadata?filename="
+                             + urllib.parse.quote(name))
+    except httpx.HTTPError:
+        return {}
+    result = data.get("result") or {}
+    _PRINT_META_CACHE[name] = (now, result)
+    return result
+
+def _active_extruder(status: dict) -> str:
+    name = str((status.get("toolhead") or {}).get("extruder") or "extruder")
+    return name if name in _EXTRUDERS else "extruder"
+
+def _pct(v, default=100.0):
+    try:
+        return round(float(v) * 100.0, 1)
+    except (TypeError, ValueError):
+        return default
+
+def _chamber_light_pct(status: dict):
+    """Chamber light brightness in percent, or None when the printer has
+    no such LED. color_data is [[r, g, b, w]]; the light is the white
+    channel."""
+    led = status.get(CHAMBER_LED)
+    if not isinstance(led, dict):
+        return None
+    try:
+        return round(float(led["color_data"][0][3]) * 100.0, 1)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return None
+
+def _defect_detection_on(status: dict):
+    """Whether stock's defect detection is enabled: its master switch and at
+    least one of its checks. None when the printer has no such object."""
+    dd = status.get(DEFECT_DETECTION)
+    if not isinstance(dd, dict):
+        return None
+    checks = [dd.get(k) for k in ("clean_bed", "noodle", "residue", "nozzle")]
+    return bool(dd.get("main_enable")) and any(
+        isinstance(c, dict) and c.get("enable") for c in checks)
+
+def _enclosure_state(status: dict):
+    """Chamber temperature and, with an enclosure attached, its fans.
+
+    None when the printer has neither the cavity sensor nor the purifier
+    object, so the UI shows nothing instead of a row of dashes."""
+    sensor = status.get(CAVITY_SENSOR)
+    purifier = status.get(PURIFIER)
+    if not isinstance(sensor, dict) and not isinstance(purifier, dict):
+        return None
+    out = {"temp": sensor.get("temperature") if isinstance(sensor, dict) else None,
+           "attached": None, "exhaust": None, "inner": None,
+           "mode": None, "desired_temp": None}
+    if isinstance(purifier, dict):
+        out["attached"] = bool(purifier.get("power_detected"))
+        mode = purifier.get("mode")
+        out["mode"] = mode if isinstance(mode, int) and not isinstance(mode, bool) else None
+        out["desired_temp"] = purifier.get("desired_chamber_temp")
+        for key, fan in (("exhaust", "exhaust_fan"), ("inner", "inner_fan")):
+            obj = purifier.get(fan)
+            out[key] = _pct(obj.get("speed") if isinstance(obj, dict) else None, 0.0)
+    return out
+
+def _print_control_state(status: dict, meta: dict | None = None) -> dict:
+    """Speed, flow, fan, temperatures and progress, READ BACK from
+    Moonraker so a change made on the printer's display shows up here."""
+    stats = status.get("print_stats") or {}
+    info = stats.get("info") or {}
+    try:
+        # Wall clock since the print started, start gcode included: what the
+        # card shows as "elapsed".
+        elapsed_s = round(max(0.0, float(stats.get("total_duration") or 0)), 1)
+    except (TypeError, ValueError, OverflowError):
+        elapsed_s = None
+    try:
+        # Klipper only counts this while the toolhead is actually printing,
+        # so it lines up with the slicer's estimate and stops on pause.
+        print_s = round(max(0.0, float(stats.get("print_duration") or 0)), 1)
+    except (TypeError, ValueError, OverflowError):
+        print_s = 0.0
+    try:
+        progress = round(float(
+            (status.get("virtual_sdcard") or {}).get("progress") or 0.0) * 100.0, 1)
+    except (TypeError, ValueError):
+        progress = 0.0
+    state = stats.get("state") or ""
+
+    # Moonraker reports elapsed time and file progress, not a slicer
+    # estimate, so the total is derived from those two. Layer numbers only
+    # exist when the gcode carried SET_PRINT_STATS_INFO.
+    meta = meta or {}
+    try:
+        slicer_total = float(meta.get("estimated_time") or 0.0) or None
+    except (TypeError, ValueError):
+        slicer_total = None
+    try:
+        layer_height = float(meta.get("layer_height") or 0.0)
+        first_height = float(meta.get("first_layer_height") or layer_height)
+    except (TypeError, ValueError):
+        layer_height = first_height = 0.0
+    pos = (status.get("gcode_move") or {}).get("gcode_position") or []
+    try:
+        z = float(pos[2])
+    except (TypeError, ValueError, IndexError):
+        z = None
+
+    def _layer(value, zero_ok=False):
+        try:
+            n = int(value)
+        except (TypeError, ValueError):
+            return None
+        return n if (n > 0 or (zero_ok and n == 0)) else None
+
+    # The start gcode (heat, home, mesh, purge) runs before the first layer:
+    # it shows up in the wall clock but not in print_duration, so the
+    # difference measured at layer 1 is the wait the slicer never counted.
+    name = stats.get("filename") or ""
+    prep_s = _PRINT_PREP.get(name) if name else None
+    if prep_s is not None and (elapsed_s or 0.0) < prep_s:
+        prep_s = None  # the same file printed again
+    if prep_s is None and state in ("printing", "paused"):
+        if info.get("current_layer") is not None:
+            on_first_layer = _layer(info.get("current_layer")) == 1
+        else:
+            on_first_layer = (z is not None and first_height > 0
+                              and 0 < z <= first_height + 0.15)
+        if on_first_layer:
+            prep_s = round(max(0.0, (elapsed_s or 0.0) - print_s), 1)
+            if len(_PRINT_PREP) > 50:
+                _PRINT_PREP.clear()
+            _PRINT_PREP[name] = prep_s
+
+    remaining_s = total_duration_s = finish_at = None
+    if state in ("printing", "paused") and 0.0 < progress < 100.0:
+        if slicer_total:
+            remaining_s = round(max(0.0, slicer_total - print_s), 1)
+            total_duration_s = round(slicer_total + (prep_s or 0.0), 1)
+        elif print_s:
+            estimated_total = print_s * 100.0 / progress
+            remaining_s = round(max(0.0, estimated_total - print_s), 1)
+            total_duration_s = round(estimated_total + (prep_s or 0.0), 1)
+        if remaining_s is not None:
+            finish_at = int(round(time.time() + remaining_s))
+    elif print_s and progress >= 100.0:
+        remaining_s = 0.0
+        total_duration_s = elapsed_s
+
+    current_layer = _layer(info.get("current_layer"), zero_ok=True)
+    total_layer = _layer(info.get("total_layer"))
+    layer_count = _layer(meta.get("layer_count"))
+    if total_layer is None:
+        total_layer = layer_count
+    if current_layer is None and layer_count and state in ("printing", "paused"):
+        # Slicers that skip SET_PRINT_STATS_INFO leave the layer unknown.
+        # File progress gives a stable estimate; the nozzle Z is exact while
+        # printing but jumps during purge and wipe moves, so it only wins
+        # when it agrees with the estimate.
+        progress_layer = max(1, min(layer_count,
+                                    int(round(progress / 100.0 * layer_count))))
+        z_layer = None
+        if z is not None and z > 0 and layer_height > 0:
+            z_layer = max(1, min(layer_count,
+                                 1 + int(round(max(0.0, z - first_height) / layer_height))))
+        current_layer = (z_layer
+                         if z_layer is not None and abs(z_layer - progress_layer) <= 5
+                         else progress_layer)
+    try:
+        filament_used = round(float(stats.get("filament_used")), 1)
+    except (TypeError, ValueError):
+        filament_used = None
+    gm = status.get("gcode_move") or {}
+    ext = status.get(_active_extruder(status)) or {}
+    bed = status.get("heater_bed") or {}
+    homing = gm.get("homing_origin") or [0, 0, 0, 0]
+    try:
+        z_offset = round(float(homing[2]), 3)
+    except (TypeError, ValueError, IndexError):
+        z_offset = 0.0
+
+    temp_items = []
+
+    def add_temperature(obj, label, kind, **extra):
+        reading = status.get(obj)
+        if not isinstance(reading, dict):
+            return
+        if reading.get("temperature") is None and reading.get("target") is None:
+            return
+        item = {
+            "object": obj,
+            "label": label,
+            "kind": kind,
+            "temperature": reading.get("temperature"),
+            "target": reading.get("target"),
+            "power": reading.get("power"),
+        }
+        item.update(extra)
+        temp_items.append(item)
+
+    add_temperature("heater_bed", "Bed", "bed")
+    for idx, extruder_name in enumerate(_EXTRUDERS):
+        add_temperature(extruder_name, f"E{idx} Nozzle", "nozzle")
+    add_temperature(CAVITY_SENSOR, "Cavity", "cavity")
+    for obj in _STEPPER_TEMP_OBJECTS:
+        reading = status.get(obj)
+        # Klipper only reports a driver temperature while the motor is
+        # energised; the tile stays, showing a dash, as Mainsail does. A
+        # driver without the field at all (tmc2209) has no sensor.
+        if not _stepper_reports_temperature(obj, reading):
+            continue
+        axis = _stepper_axis(obj)
+        temp_items.append({
+            "object": obj,
+            "label": f"Stepper {axis}",
+            "kind": "stepper",
+            "axis": axis,
+            "temperature": reading.get("temperature"),
+            "target": None,
+            "power": None,
+        })
+
+    return {
+        "speed_factor":   _pct(gm.get("speed_factor")),
+        "extrude_factor": _pct(gm.get("extrude_factor")),
+        "fan":            _pct((status.get("fan") or {}).get("speed"), 0.0),
+        "z_offset":       z_offset,
+        "light":          _chamber_light_pct(status),
+        "detection":      _defect_detection_on(status),
+        "enclosure":      _enclosure_state(status),
+        "temperatures": temp_items,
+        "nozzle": {"temp": ext.get("temperature"), "target": ext.get("target")},
+        "bed":    {"temp": bed.get("temperature"), "target": bed.get("target")},
+        "progress": progress,
+        "message":  (status.get("display_status") or {}).get("message") or "",
+        "state":    state,
+        "active_toolhead": _EXTRUDERS.index(_active_extruder(status)),
+        "elapsed_s": elapsed_s,
+        "remaining_s": remaining_s,
+        "total_duration_s": total_duration_s,
+        "finish_at": finish_at,
+        "current_layer": current_layer,
+        "total_layer": total_layer,
+        "filament_used": filament_used,
+        "filename": (status.get("print_stats") or {}).get("filename") or "",
+    }
+
+_KLIPPER_CFG_TTL = 300.0
+_klipper_cfg_cache: dict = {"ts": 0.0, "settings": None}
+
+async def _klipper_settings() -> dict:
+    """Klipper's parsed config, cached: it only changes on a Klipper
+    restart, and the query must not add Moonraker load during homing."""
+    c = _klipper_cfg_cache
+    if c["settings"] is not None and (
+            time.time() - c["ts"] < _KLIPPER_CFG_TTL or _homing_active()):
+        return c["settings"]
+    if _homing_active():
+        return {}
+    cfg = await _mr_get("/printer/objects/query?configfile")
+    settings = ((cfg.get("result") or {}).get("status") or {}) \
+        .get("configfile", {}).get("settings", {}) or {}
+    c["settings"], c["ts"] = settings, time.time()
+    return settings
+
+async def _heater_limits(which: str, extruder: str = "extruder") -> tuple[float, float]:
+    """(min, max) for a heater, from Klipper's own config (min_temp and
+    max_temp), never hardcoded: a different hotend has different limits.
+
+    There is no per-material ceiling. Stock loads and unloads above a
+    material's printing range (PLA loads at 250), so a tighter cap here would
+    stop someone heating up to clear a clog. A target below the range is a
+    standby temperature set on purpose and is not raised, and 0 is off."""
+    lo, hi = DEFAULT_HEATER_LIMITS.get(which, (0.0, 250.0))
+    section = extruder if which == "nozzle" else "heater_bed"
+    try:
+        settings = await _klipper_settings()
+        block = settings.get(section) or {}
+        if block.get("min_temp") is not None:
+            lo = max(lo, float(block["min_temp"]))
+        if block.get("max_temp") is not None:
+            hi = min(hi, float(block["max_temp"]))
+    except Exception:
+        pass
+    return lo, hi
+
+async def _babystep_allowance(delta: float) -> tuple[float, str]:
+    """Clamp one babystep against the per-press and per-job limits."""
+    step = _clamp(delta, -BABYSTEP_MAX_STEP_MM, BABYSTEP_MAX_STEP_MM)
+    total = _babystep_state["total"] + step
+    if total < -BABYSTEP_MAX_TOTAL_MM:
+        return 0.0, (f"-{BABYSTEP_MAX_TOTAL_MM:.2f} mm reached - "
+                     "re-level instead of stepping further down")
+    if total > BABYSTEP_MAX_TOTAL_MM:
+        return 0.0, f"+{BABYSTEP_MAX_TOTAL_MM:.2f} mm reached"
+    _babystep_state["total"] = total
+    return step, ""
+
+async def _require_object(name: str, what: str) -> dict:
+    """409 unless the printer has this Klipper object: not every Klipper
+    printer has a chamber light or an enclosure. Returns the status it read."""
+    try:
+        status = await _print_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"moonraker: {e}")
+    if name not in status:
+        raise HTTPException(409, f"this printer has no {what}")
+    return status
+
+async def _require_enclosure_drivable() -> None:
+    """409 unless the enclosure fans may be driven directly: an enclosure is
+    attached and, outside a print, stock is not running a mode. During a
+    print the fans are allowed whatever the mode (stock itself accepts
+    SET_PURIFIER at any time); a running mode may override the exhaust value
+    again, which the UI says. Outside a print, modes 1 to 3 drive the fans
+    themselves (dynamically in cool mode), so a direct speed would compete."""
+    try:
+        status = await _print_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"moonraker: {e}")
+    purifier = status.get(PURIFIER)
+    if not isinstance(purifier, dict):
+        raise HTTPException(409, "this printer has no enclosure")
+    if not purifier.get("power_detected"):
+        raise HTTPException(409, "no enclosure is attached")
+    if (status.get("print_stats") or {}).get("state") in ("printing", "paused"):
+        return
+    if purifier.get("mode") != 0:
+        raise HTTPException(409, "the enclosure is running a mode and drives "
+                                 "its fans itself; stop it first")
+
+
+# ENHANCED_2_MOTION_API_V1
+# Snapmaker U1 motion controls. Mock mode never contacts Moonraker.
+_enhanced_motion_mock_homed = set()
+_enhanced_motion_mock_pos = {"X": 0.0, "Y": 0.0, "Z": 0.0}
+_enhanced_motion_lock = asyncio.Lock()
+
+
+async def _enhanced_motion_state(request: Request) -> dict:
+    if MOCK_MODE or _mock_enabled(request):
+        pc = _mock_load("mock_print_control.json") or {}
+        return {
+            "state": str(pc.get("state") or "standby").lower(),
+            "homed_axes": "".join(
+                a.lower() for a in "XYZ"
+                if a in _enhanced_motion_mock_homed
+            ),
+            "position": dict(_enhanced_motion_mock_pos),
+            "mock": True,
+        }
+
+    try:
+        status = await _print_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"moonraker: {e}")
+
+    toolhead = status.get("toolhead") or {}
+    print_stats = status.get("print_stats") or {}
+
+    if not toolhead or not print_stats:
+        raise HTTPException(503, "printer motion status unavailable")
+
+    return {
+        "state": str(print_stats.get("state") or "").lower(),
+        "homed_axes": str(toolhead.get("homed_axes") or "").lower(),
+        "position": toolhead.get("position"),
+        "mock": False,
+    }
+
+
+@app.get("/api/enhanced/motion")
+async def enhanced_motion_get(request: Request) -> dict:
+    return await _enhanced_motion_state(request)
+
+
+@app.post("/api/enhanced/motion")
+async def enhanced_motion_post(request: Request, payload: dict) -> dict:
+    action = str(payload.get("action") or "").lower()
+    axis = str(payload.get("axis") or "").upper()
+    raw_step = payload.get("step")
+
+    if action not in ("home", "jog", "motors_off"):
+        raise HTTPException(400, "unknown motion action")
+
+    if action == "home":
+        if axis not in ("", "X", "Y", "Z"):
+            raise HTTPException(400, "invalid home axis")
+        script = "G28 " + axis if axis else "G28"
+
+    elif action == "motors_off":
+        if axis:
+            raise HTTPException(400, "motors_off takes no axis")
+        script = "M84"
+
+    else:
+        if axis not in ("X", "Y", "Z"):
+            raise HTTPException(400, "invalid jog axis")
+
+        if isinstance(raw_step, bool) or not isinstance(
+            raw_step, (int, float)
+        ):
+            raise HTTPException(400, "invalid jog distance")
+
+        step = float(raw_step)
+        allowed = (
+            (-100, -10, -1, 1, 10, 100)
+            if axis in ("X", "Y")
+            else (-25, -1, -0.1, 0.1, 1, 25)
+        )
+
+        if step not in allowed:
+            raise HTTPException(400, "unsupported jog distance")
+
+        feed = 600 if axis == "Z" else 6000
+        distance = format(step, "g")
+
+        script = (
+            "SAVE_GCODE_STATE NAME=MULTIACE_WEB_JOG\\n"
+            "G91\\n"
+            f"G1 {axis}{distance} F{feed}\\n"
+            "RESTORE_GCODE_STATE NAME=MULTIACE_WEB_JOG"
+        )
+
+    async with _enhanced_motion_lock:
+        state = await _enhanced_motion_state(request)
+
+        if state["state"] in ("printing", "paused"):
+            raise HTTPException(
+                409, "motion locked during printing or pause"
+            )
+
+        if state["state"] in ("error", "shutdown"):
+            raise HTTPException(409, "printer is not ready")
+
+        if action == "jog":
+            if axis.lower() not in state["homed_axes"]:
+                raise HTTPException(409, "home axis before jogging")
+
+        if state["mock"]:
+            if action == "home":
+                _enhanced_motion_mock_homed.update(
+                    "XYZ" if not axis else axis
+                )
+            elif action == "motors_off":
+                _enhanced_motion_mock_homed.clear()
+            else:
+                _enhanced_motion_mock_pos[axis] += step
+
+            result = await _enhanced_motion_state(request)
+            return {
+                "ok": True,
+                "mock": True,
+                "script": script,
+                **result,
+            }
+
+        if _homing_active():
+            raise HTTPException(409, "homing in progress")
+
+        try:
+            await _mr_post(
+                "/printer/gcode/script",
+                {"script": script},
+                timeout=120.0 if action == "home" else 30.0,
+            )
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"moonraker: {e}")
+
+        return {
+            "ok": True,
+            "mock": False,
+            "script": script,
+        }
+
+
+@app.get("/api/print-control")
+async def print_control_state(request: Request) -> dict:
+    if _mock_enabled(request):
+        return {**(_mock_load("mock_print_control.json") or {}), "mock": True}
+    try:
+        status = await _print_status()
+        meta = await _print_metadata(
+            (status.get("print_stats") or {}).get("filename") or "")
+        return _print_control_state(status, meta)
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"moonraker: {e}")
+
+
+class EnhancedTemperatureRequest(BaseModel):
+    object: str
+    target: float
+
+@app.post("/api/temperature")
+async def enhanced_temperature_set(
+        request: Request, req: EnhancedTemperatureRequest) -> dict:
+    import math
+
+    obj = req.object.strip()
+    allowed = {"heater_bed", "extruder", "extruder1",
+               "extruder2", "extruder3"}
+
+    if obj not in allowed:
+        raise HTTPException(400, "unknown temperature object")
+
+    target = float(req.target)
+    if not math.isfinite(target) or not 0 <= target <= 350:
+        raise HTTPException(400, "invalid target temperature")
+
+    if _mock_enabled(request):
+        return {"ok": True, "mock": True,
+                "object": obj, "target": target}
+
+    await _require_object(obj, obj)
+    heater_type = "bed" if obj == "heater_bed" else "nozzle"
+    low, high = await _heater_limits(heater_type, extruder=obj)
+
+    if target != 0 and not low <= target <= high:
+        raise HTTPException(
+            400, f"target must be between {low} and {high} °C"
+        )
+
+    try:
+        await _mr_post("/printer/gcode/script", {
+            "script": f"SET_HEATER_TEMPERATURE HEATER={obj} TARGET={target:g}"
+        }, timeout=30.0)
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(exc.response.status_code,
+                            f"moonraker: {exc.response.text[:500]}")
+    except httpx.HTTPError as exc:
+        raise HTTPException(502, f"moonraker: {exc}")
+
+    return {"ok": True, "mock": False,
+            "object": obj, "target": target}
+
+@app.post("/api/print-control")
+async def print_control(request: Request, req: PrintControl) -> dict:
+    """A whitelisted verb + value, never a raw string from the UI.
+
+    Returns the APPLIED value so the UI can snap back to the truth: an
+    out-of-range request is clamped, not silently rejected, because a
+    slider that keeps showing 400 % after the printer refused it is a
+    slider that lies about the machine."""
+    verb = (req.verb or "").strip().lower()
+    value = req.value
+    mocked = _mock_enabled(request)
+
+    if verb in PRINT_CONTROL_RANGES:
+        if value is None:
+            raise HTTPException(status_code=400, detail=f"{verb} needs a value")
+        lo, hi = PRINT_CONTROL_RANGES[verb]
+        applied = _clamp(value, lo, hi)
+        if verb == "speed":
+            script = f"M220 S{applied:.0f}"
+        elif verb == "flow":
+            script = f"M221 S{applied:.0f}"
+        elif verb == "fan":
+            # Percent in, 0-255 out: the UI thinks in percent and M106
+            # does not.
+            script = f"M106 S{round(applied * 255 / 100):d}"
+        elif verb in ("exhaust", "inner"):
+            # One enclosure fan directly (stock SET_PURIFIER). SPEED=0 starts
+            # stock's delayed turn-off rather than stopping at once.
+            if not mocked:
+                await _require_enclosure_drivable()
+            script = f"SET_PURIFIER FAN={verb} SPEED={applied / 100:.2f}"
+        else:
+            if not mocked:
+                status = await _require_object(CHAMBER_LED, "chamber light")
+                printing = (status.get("print_stats") or {}).get("state") in (
+                    "printing", "paused")
+                if applied < 100 and printing and _defect_detection_on(status):
+                    raise HTTPException(
+                        409, "the light stays on during a print while defect "
+                             "detection is enabled: its camera check needs it")
+            script = f"SET_LED LED=cavity_led WHITE={applied / 100:.2f} TRANSMIT=1"
+    elif verb in ("nozzle", "bed"):
+        if value is None:
+            raise HTTPException(status_code=400, detail=f"{verb} needs a value")
+        heater = "heater_bed"
+        if verb == "nozzle":
+            try:
+                heater = _active_extruder(await _print_status())
+            except Exception:
+                heater = "extruder"
+        lo, hi = await _heater_limits(verb, heater)
+        # 0 is "off" and is always allowed: the material range is a floor
+        # for printing, not for switching the heater off.
+        applied = 0.0 if value <= 0 else _clamp(value, lo, hi)
+        script = f"SET_HEATER_TEMPERATURE HEATER={heater} TARGET={applied:.0f}"
+    elif verb == "babystep":
+        if value is None:
+            raise HTTPException(status_code=400, detail="babystep needs a value")
+        applied, refused = await _babystep_allowance(value)
+        if refused:
+            return {"ok": False, "verb": verb, "applied": 0.0,
+                    "total_mm": _babystep_state["total"], "detail": refused}
+        script = f"SET_GCODE_OFFSET Z_ADJUST={applied:.3f} MOVE=1"
+    elif verb == "enclosure_off":
+        # Back to idle and both fans off NOW. Plain MODE=0 only starts stock's
+        # delayed turn-off (180 s by default); the two DELAY_OFF=0 parameters
+        # stop them at once. The other modes (cool, preheat, hot chamber) are
+        # not driven from here: they take extra parameters, and during a print
+        # stock sets them from the sliced file.
+        applied = None
+        if not mocked:
+            await _require_object(PURIFIER, "enclosure")
+        script = ("SET_PURIFIER_MODE MODE=0 EXHAUST_FAN_DELAY_OFF=0 "
+                  "INNER_FAN_DELAY_OFF=0")
+    elif verb in ("pause", "resume", "cancel"):
+        applied = None
+        script = {"pause": "PAUSE", "resume": "RESUME",
+                  "cancel": "CANCEL_PRINT"}[verb]
+    else:
+        raise HTTPException(status_code=400, detail=f"unknown verb: {verb}")
+
+    if mocked:
+        # Mock mode never contacts Moonraker: it has to work with no
+        # printer attached.
+        return {"ok": True, "verb": verb, "applied": applied,
+                "script": script, "mock": True}
+    queued = False
+    try:
+        await _mr_post("/printer/gcode/script", {"script": script}, timeout=30.0)
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code,
+                            detail=f"moonraker: {_moonraker_error(e.response)}")
+    except httpx.ReadTimeout:
+        # The request reached Moonraker but the command has not finished:
+        # /printer/gcode/script only returns once it has run, and a
+        # multiACE swap holds Klipper's queue for minutes. The command is
+        # queued and WILL run, so report that instead of an error, or a
+        # second press sends it twice.
+        queued = True
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"moonraker: {e}")
+    out = {"ok": True, "verb": verb, "applied": applied, "script": script}
+    if queued:
+        out["queued"] = True
+    if verb == "babystep":
+        out["total_mm"] = round(_babystep_state["total"], 3)
+    return out
+
+@app.get("/api/print-control/limits")
+async def print_control_limits() -> dict:
+    """The clamps the UI should render, so a slider cannot even offer a
+    value the server will refuse. The server check stays regardless: this
+    is convenience, not the guard."""
+    try:
+        extruder = _active_extruder(await _print_status())
+    except Exception:
+        extruder = "extruder"
+    nozzle = await _heater_limits("nozzle", extruder)
+    bed = await _heater_limits("bed")
+    return {
+        "ranges": {k: {"min": v[0], "max": v[1]}
+                   for k, v in PRINT_CONTROL_RANGES.items()},
+        "nozzle": {"min": nozzle[0], "max": nozzle[1]},
+        "bed":    {"min": bed[0], "max": bed[1]},
+        "babystep": {"step": BABYSTEP_MAX_STEP_MM,
+                     "total": BABYSTEP_MAX_TOTAL_MM,
+                     "used": round(_babystep_state["total"], 3)},
+    }
+
+#: Restarts the Control tab can ask for: a fixed list, each one a single
+#: Moonraker call. Klipper's firmware restart reloads its config and
+#: reconnects the MCUs; the printer restart reboots the onboard computer.
+RESTART_ACTIONS = {"firmware": "/printer/firmware_restart",
+                   "printer": "/machine/reboot"}
+
+class RestartRequest(BaseModel):
+    behavior: str
+
+async def _is_printing() -> bool:
+    """True while a print is running or paused. Fresh from Moonraker, never
+    the homing cache: a stale "idle" is how a restart kills a print.
+
+    503 means Klipper is down. That is exactly when a firmware restart is
+    needed, and nothing is printing then, so it must not block it."""
+    try:
+        data = await _mr_get("/printer/objects/query?print_stats")
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code == 503:
+            return False
+        raise HTTPException(502, f"moonraker: {e}")
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"moonraker: {e}")
+    state = (((data.get("result") or {}).get("status") or {})
+             .get("print_stats") or {}).get("state")
+    return state in ("printing", "paused")
+
+def _moonraker_is_local() -> bool:
+    from urllib.parse import urlparse
+    host = (urlparse(MOONRAKER_URL).hostname or "").lower()
+    return host in ("127.0.0.1", "localhost", "::1")
+
+def _local_reboot_command():
+    """The reboot binary, when this process may and should reboot the machine
+    itself: it runs as root on the same machine as Moonraker, so rebooting this
+    machine is rebooting the printer. A backend on a dev box talking to a remote
+    printer, or one that is not root, never qualifies."""
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is None or geteuid() != 0 or not _moonraker_is_local():
+        return None
+    # reboot lives in /usr/sbin, which the service's own PATH (set by the init
+    # script: .local/bin:/usr/bin:/bin) does not include.
+    return shutil.which("reboot") or shutil.which("reboot", path="/usr/sbin:/sbin")
+
+async def _reboot_here(cmd: str) -> None:
+    """Run reboot without waiting for the machine to go down."""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+            start_new_session=True)
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+    except asyncio.TimeoutError:
+        return   # still going down: that is what a reboot looks like from here
+    except OSError as e:
+        raise HTTPException(500, f"reboot: {e}")
+    if proc.returncode:
+        raise HTTPException(500, f"reboot failed (rc={proc.returncode}): "
+                                 f"{(out or b'').decode('utf-8', 'replace').strip()}")
+
+def _printer_reboot_possible() -> bool:
+    """False where the printer cannot be rebooted from here: Moonraker runs
+    its reboot through sudo, and a machine without sudo (the Snapmaker U1)
+    only reboots when this process may run reboot itself (root, same
+    machine). On an SSH install the web service runs as lava."""
+    if _local_reboot_command() is not None:
+        return True
+    return not (_moonraker_is_local() and shutil.which("sudo") is None)
+
+
+@app.get("/api/restart")
+async def restart_capability() -> dict:
+    """Which restarts the web can do on this printer."""
+    return {"firmware": True, "printer": _printer_reboot_possible()}
+
+
+@app.post("/api/restart")
+async def restart(request: Request, req: RestartRequest) -> dict:
+    """Restart the firmware or the printer: a fixed behaviour, refused while
+    a print is running and when the platform manages the install."""
+    behavior = (req.behavior or "").strip().lower()
+    if behavior not in RESTART_ACTIONS:
+        raise HTTPException(400, f"unknown restart behavior: {behavior}")
+    if MULTIACE_MANAGED:
+        raise HTTPException(409, "restarts are managed by the platform.")
+    if _mock_enabled(request):
+        return {"ok": True, "behavior": behavior, "mock": True}
+    if await _is_printing():
+        raise HTTPException(409, "blocked while a print is running")
+    via = "moonraker"
+    try:
+        await _mr_post(RESTART_ACTIONS[behavior], {}, timeout=15.0)
+    except httpx.HTTPStatusError as e:
+        # Moonraker's reboot runs `sudo systemctl reboot`. The Snapmaker U1
+        # has neither sudo nor systemd (busybox init), so it always fails
+        # there. Where this process runs as root on the printer itself, reboot
+        # directly; anywhere else the failure is reported as it is.
+        cmd = _local_reboot_command() if behavior == "printer" else None
+        if cmd is None and behavior == "printer" \
+                and not _printer_reboot_possible():
+            raise HTTPException(409, "the printer cannot be rebooted from "
+                                     "the web on this install - please "
+                                     "restart it")
+        if cmd is None:
+            raise HTTPException(e.response.status_code,
+                                f"moonraker: {_moonraker_error(e.response)}")
+        await _reboot_here(cmd)
+        via = "local"
+    except (httpx.ReadTimeout, httpx.ReadError, httpx.RemoteProtocolError):
+        # The request reached Moonraker, and the machine going down under
+        # it is what a restart looks like from here.
+        pass
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"moonraker: {e}")
+    return {"ok": True, "behavior": behavior, "via": via}
+
+class _PrintPrefs(BaseModel):
+    bed_mesh: bool = False
+    camera:   bool = False
+    flow_cal: bool = False
+
+
+# The send window's own choices, remembered on the printer so the web
+# preflight and the slicer plugin start from the same values: the print
+# preferences (bed mesh, camera, flow calibration) and what happens after
+# the print. Printer settings (air print, quad, ...) are not stored here,
+# the printer itself holds them (/api/orca/options).
+SEND_PREFS_FILE = os.environ.get(
+    "MULTIACE_SEND_PREFS_FILE",
+    os.path.join(_CFG_EXT_DIR, "multiace", "send_prefs.json"),
+)
+_AFTER_PRINT = ("none", "unload", "eject")
+_SEND_PREFS_DEFAULT = {"bed_mesh": False, "camera": False,
+                       "flow_cal": False, "after_print": "none",
+                       "keep_locked": True}
+
+
+def _send_prefs_clean(d) -> dict:
+    out = dict(_SEND_PREFS_DEFAULT)
+    if isinstance(d, dict):
+        for k in ("bed_mesh", "camera", "flow_cal", "keep_locked"):
+            if k in d:
+                out[k] = bool(d[k])
+        if d.get("after_print") in _AFTER_PRINT:
+            out["after_print"] = d["after_print"]
+    return out
+
+
+def _send_prefs_load() -> dict:
+    try:
+        return _send_prefs_clean(json.loads(
+            Path(SEND_PREFS_FILE).read_text(encoding="utf-8")))
+    except Exception:
+        return dict(_SEND_PREFS_DEFAULT)
+
+
+class _SendPrefs(BaseModel):
+    """None = leave as it is."""
+    bed_mesh:    bool | None = None
+    camera:      bool | None = None
+    flow_cal:    bool | None = None
+    after_print: str | None = None
+    keep_locked: bool | None = None
+
+
+@app.get("/api/send-prefs")
+async def send_prefs_get() -> dict:
+    """Remembered send-window choices (print preferences, after print)."""
+    return _send_prefs_load()
+
+
+@app.post("/api/send-prefs")
+async def send_prefs_set(req: _SendPrefs) -> dict:
+    """Store the send-window choices; returns the stored set."""
+    if req.after_print is not None and req.after_print not in _AFTER_PRINT:
+        raise HTTPException(422, "after_print must be none, unload or eject")
+    cur = _send_prefs_load()
+    for k, v in req.model_dump().items():
+        if v is not None:
+            cur[k] = v
+    cur = _send_prefs_clean(cur)
+    p = Path(SEND_PREFS_FILE)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        tmp.write_text(json.dumps(cur, indent=2), encoding="utf-8")
+        os.replace(str(tmp), str(p))
+    except OSError as e:
+        raise HTTPException(500, f"send prefs not saved: {e}")
+    return cur
+
+
+@app.post("/api/preflight/prefs")
+async def preflight_prefs(req: _PrintPrefs) -> dict:
+    """Send the preflight's print preferences to Klipper. The browser
+    preflight calls this right before it uploads and starts its file."""
+    if not (req.bed_mesh or req.camera or req.flow_cal):
+        return {"ok": True, "sent": False}
+    try:
+        await _send_print_prefs(
+            _print_prefs_line(req.bed_mesh, req.camera, req.flow_cal))
+    except RuntimeError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"ok": True, "sent": True}
+
+
 @app.post("/api/upload-and-print")
 async def upload_and_print(file: UploadFile = File(...)) -> dict:
 
@@ -2124,8 +4826,12 @@ async def upload_and_print(file: UploadFile = File(...)) -> dict:
         raise HTTPException(status_code=502, detail=f"moonraker: {e}")
 
 @app.get("/api/state")
-async def get_state() -> dict:
+async def get_state(request: Request) -> dict:
     """Aggregated dashboard state (ACEs + toolheads + dryer + status)."""
+    if _mock_enabled(request):
+        mock = dict(_mock_load(MOCK_STATE_FILE) or {})
+        mock["mock"] = True
+        return mock
     try:
         status = await _query_state_gated()
     except httpx.HTTPStatusError as e:
@@ -2139,15 +4845,7 @@ async def get_state() -> dict:
         return {"error": f"moonraker: {e}"}
     except httpx.HTTPError as e:
         return {"error": f"moonraker: {e}"}
-    state_data = _parse_state(status)
-    if not isinstance(state_data, dict) or state_data.get("error") or state_data.get("klippy") == "disconnected":
-        return state_data
-    try:
-        return await _enhanced_dashboard_telemetry(state_data)
-    except Exception as exc:
-        import logging
-        logging.warning("Enhanced telemetry: %s", exc)
-        return state_data
+    return _parse_state(status)
 
 @app.get("/api/aces")
 async def list_aces() -> dict:
@@ -2178,141 +4876,108 @@ _MACRO_BUCKETS = (
 )
 
 
+# ENHANCED_2_MACROS_API_V1
+# Eski Enhanced makro kesfi: tum kullanici makrolari,
+# Mainsail gorunurluk kurallari ve bes kategori.
 
-# ENHANCED_MACRO_COMPAT_127B_V1
+_ENHANCED_MACRO_GROUPS = (
+    "multiace", "print", "calibration", "filament", "other"
+)
 
 def _enhanced_macro_group(name: str) -> str:
-    """UI grouping only. Visibility follows Mainsail rules."""
     u = str(name or "").upper()
 
     if "ACE" in u or "MULTIACE" in u:
         return "multiace"
-
     if any(x in u for x in (
-        "FILAMENT",
-        "LOAD",
-        "UNLOAD",
-        "PURGE",
-        "RETRACT",
-        "M600",
+        "FILAMENT", "LOAD", "UNLOAD", "PURGE", "RETRACT", "M600"
     )):
         return "filament"
-
     if any(x in u for x in (
-        "CALIB",
-        "BED_MESH",
-        "SCREW",
-        "Z_TILT",
-        "PID",
-        "SHAPER",
-        "PROBE",
-        "LEVEL",
+        "CALIB", "BED_MESH", "SCREW", "Z_TILT",
+        "PID", "SHAPER", "PROBE", "LEVEL"
     )):
         return "calibration"
-
     if any(x in u for x in (
-        "PRINT",
-        "PAUSE",
-        "RESUME",
-        "CANCEL",
+        "PRINT", "PAUSE", "RESUME", "CANCEL"
     )):
         return "print"
-
     return "other"
 
+
 @app.get("/api/enhanced/macros")
-async def list_enhanced_macros() -> dict:
-    """
-    Mainsail-compatible macro discovery:
-      - discover every gcode_macro object
-      - hide names beginning with "_"
-      - hide macros containing rename_existing
-      - return objects, not plain strings
-    """
+async def list_enhanced_macros(request: Request) -> dict:
+    if _mock_enabled(request):
+        data = _mock_load("mock_enhanced_macros.json")
+        if isinstance(data, dict):
+            return {**data, "mock": True}
+        return {
+            "all": [], "categorized": {
+                k: [] for k in _ENHANCED_MACRO_GROUPS
+            },
+            "counts": {"all": 0, "visible": 0, "hidden": 0},
+            "mock": True,
+        }
+
     try:
-        obj_data = await _mr_get("/printer/objects/list")
-        cfg_data = await _mr_get("/printer/objects/query?configfile")
+        objects_data = await _mr_get("/printer/objects/list")
+        config_data = await _mr_get("/printer/objects/query?configfile")
     except httpx.HTTPError as e:
         return {
             "all": [],
             "categorized": {
-                "multiace": [],
-                "print": [],
-                "calibration": [],
-                "filament": [],
-                "other": [],
+                k: [] for k in _ENHANCED_MACRO_GROUPS
             },
-            "counts": {
-                "all": 0,
-                "visible": 0,
-                "hidden": 0,
-            },
+            "counts": {"all": 0, "visible": 0, "hidden": 0},
             "error": f"moonraker: {e}",
         }
 
-    objs = (
-        obj_data.get("result", {}).get("objects", [])
-        or []
-    )
+    objects = objects_data.get("result", {}).get("objects", []) or []
 
-    configfile = (
-        cfg_data.get("result", {})
+    settings = (
+        config_data.get("result", {})
         .get("status", {})
         .get("configfile", {})
+        .get("settings", {})
         or {}
     )
-
-    settings = configfile.get("settings", {}) or {}
-
     settings_lower = {
         str(k).lower(): v
         for k, v in settings.items()
         if isinstance(v, dict)
     }
 
-    raw_macros = sorted(
+    raw = sorted(
         (
-            o for o in objs
-            if isinstance(o, str)
-            and o.lower().startswith(_MACRO_PREFIX)
+            name for name in objects
+            if isinstance(name, str)
+            and name.lower().startswith("gcode_macro ")
         ),
-        key=lambda x: x.lower(),
+        key=str.lower,
     )
 
-    categorized = {
-        "multiace": [],
-        "print": [],
-        "calibration": [],
-        "filament": [],
-        "other": [],
+    categories = {
+        k: [] for k in _ENHANCED_MACRO_GROUPS
     }
-
     visible = []
     hidden = []
 
-    for obj in raw_macros:
-        name = obj[len(_MACRO_PREFIX):].strip()
-
+    for obj in raw:
+        name = obj[len("gcode_macro "):].strip()
         if not name:
             continue
 
-        reason = (
-            "firmware_update_hidden"
-            if name.upper().startswith("ACEH__UPDATE_")
-            else None
-        )
-
-        # Mainsail: underscore macros are internal/hidden
-        if name.startswith("_"):
-            reason = "underscore"
-
         cfg = settings_lower.get(obj.lower(), {})
 
-        # Mainsail: wrappers using rename_existing are hidden
-        if reason is None and "rename_existing" in cfg:
+        reason = None
+        if name.startswith("_"):
+            reason = "underscore"
+        elif name.upper().startswith("ACEH__UPDATE_"):
+            reason = "firmware_update_hidden"
+        elif "rename_existing" in cfg:
             reason = "rename_existing"
 
-        if reason is not None:
+        if reason:
             hidden.append({
                 "name": name,
                 "object": obj,
@@ -2321,7 +4986,6 @@ async def list_enhanced_macros() -> dict:
             continue
 
         group = _enhanced_macro_group(name)
-
         item = {
             "name": name,
             "object": obj,
@@ -2329,23 +4993,23 @@ async def list_enhanced_macros() -> dict:
         }
 
         visible.append(item)
-        categorized[group].append(item)
+        categories[group].append(item)
 
-    visible.sort(key=lambda x: x["name"].lower())
-
-    for group in categorized.values():
-        group.sort(key=lambda x: x["name"].lower())
+    visible.sort(key=lambda item: item["name"].lower())
+    for items in categories.values():
+        items.sort(key=lambda item: item["name"].lower())
 
     return {
         "all": visible,
-        "categorized": categorized,
+        "categorized": categories,
         "hidden": hidden,
         "counts": {
-            "all": len(raw_macros),
+            "all": len(raw),
             "visible": len(visible),
             "hidden": len(hidden),
         },
     }
+
 
 @app.get("/api/macros")
 async def list_macros() -> dict:
@@ -2434,6 +5098,215 @@ async def export_spools() -> Response:
         media_type="application/json",
         headers={"Content-Disposition":
                  'attachment; filename="multiace_spools.json"'})
+
+class _SendOptions(BaseModel):
+    """Printer settings a slicer plugin shows before sending. None = leave
+    as it is."""
+    airprint:  bool | None = None
+    quad:      bool | None = None
+    noodle:    bool | None = None
+    clean_bed: bool | None = None
+    led_off:   bool | None = None
+    replenish: bool | None = None
+    # detection sensitivity, "high" or "low"
+    noodle_sens:    str | None = None
+    clean_bed_sens: str | None = None
+    # [ace_bg_swap] initial_load (background load at print start)
+    bg_initial: bool | None = None
+
+
+async def _send_options_now() -> dict:
+    """Current value of every setting the send window offers. A key is
+    missing when the printer does not report it (older firmware, module
+    not loaded), so the window can leave that switch out."""
+    status = await _query_state_gated()
+    ace = status.get("ace") or {}
+    ptc = status.get("print_task_config") or {}
+    out: dict = {}
+    if "airprint_detection" in ace:
+        out["airprint"] = bool(ace.get("airprint_detection"))
+    if "quad_replenish" in ace:
+        out["quad"] = bool(ace.get("quad_replenish"))
+    if "end_led_turn_off" in ptc:
+        out["led_off"] = bool(ptc.get("end_led_turn_off"))
+    if "auto_replenish_filament" in ptc:
+        out["replenish"] = bool(ptc.get("auto_replenish_filament"))
+    try:
+        data = await _mr_get("/printer/objects/query?defect_detection")
+        dd = (data.get("result", {}).get("status", {})
+              .get("defect_detection") or {})
+    except Exception:
+        dd = {}
+    main_on = bool(dd.get("main_enable", True))
+    for key, name in (("noodle", "noodle"), ("clean_bed", "clean_bed")):
+        part = dd.get(name)
+        if isinstance(part, dict) and "enable" in part:
+            out[key] = main_on and bool(part.get("enable"))
+        if isinstance(part, dict) and part.get("sensitivity") in ("high", "low"):
+            out[key + "_sens"] = part["sensitivity"]
+    out["_defect_main"] = main_on
+    bg = status.get("ace_bg_swap") or {}
+    if "initial_load" in bg:
+        out["bg_initial"] = bool(bg.get("initial_load"))
+    return out
+
+
+def _send_option_commands(now: dict, want: dict) -> list[str]:
+    """The gcode lines that take the printer from `now` to `want`. Only
+    changed settings produce a line: the multiACE setters rewrite the
+    config file on every call."""
+    cmds: list[str] = []
+
+    def changed(key):
+        return (want.get(key) is not None and key in now
+                and bool(want[key]) != bool(now[key]))
+
+    if changed("airprint"):
+        cmds.append("ACE_SET_AIRPRINT_DETECTION ENABLE=%d"
+                    % int(bool(want["airprint"])))
+    if changed("quad"):
+        cmds.append("ACE_SET_QUAD_REPLENISH ENABLE=%d"
+                    % int(bool(want["quad"])))
+    if changed("bg_initial"):
+        cmds.append("ACE_BG_SET_INITIAL_LOAD ENABLE=%d"
+                    % int(bool(want["bg_initial"])))
+    parts = []
+    for key, arg in (("noodle", "NOODLE_ENABLE"),
+                     ("clean_bed", "CLEAN_BED_ENABLE")):
+        if changed(key):
+            parts.append("%s=%d" % (arg, int(bool(want[key]))))
+    for key, arg in (("noodle_sens", "NOODLE_SENSITIVITY"),
+                     ("clean_bed_sens", "CLEAN_BED_SENSITIVITY")):
+        v = want.get(key)
+        if v in ("high", "low") and key in now and v != now[key]:
+            parts.append("%s=%s" % (arg, v))
+    if parts:
+        if (not now.get("_defect_main", True)
+                and any(p.endswith("=1") for p in parts)):
+            parts.insert(0, "MAIN_ENABLE=1")
+        cmds.append("DEFECT_DETECTION_CONFIG " + " ".join(parts))
+    prefs = []
+    for key, arg in (("led_off", "END_LED_TURN_OFF"),
+                     ("replenish", "AUTO_REPLENISH_FILAMENT")):
+        if changed(key):
+            prefs.append("%s=%d" % (arg, int(bool(want[key]))))
+    if prefs:
+        cmds.append("SET_PRINT_PREFERENCES " + " ".join(prefs))
+    return cmds
+
+
+def _spool_target_grams(state: dict) -> dict[str, float]:
+    """{target id ("slot-A-S" / "feeder-N"): remaining grams} of the bound
+    spools whose weight is known, from a parsed printer state."""
+    spools = state.get("spools") or {}
+    out: dict[str, float] = {}
+    for key, sid in (state.get("spool_binding") or {}).items():
+        sp = spools.get(str(sid)) or spools.get(sid)
+        if not isinstance(sp, dict) or sp.get("weight_g") is None:
+            continue
+        try:
+            grams = float(sp["weight_g"])
+        except (TypeError, ValueError):
+            continue
+        k = str(key)
+        if k.startswith("h") and k[1:].isdigit():
+            tid = "feeder-" + k[1:]
+        else:
+            parts = k.split("_")
+            if len(parts) != 2 or not all(p.isdigit() for p in parts):
+                continue
+            tid = "slot-%s-%s" % (parts[0], parts[1])
+        out[tid] = grams
+    return out
+
+
+@app.get("/api/orca/spools")
+async def orca_spools() -> dict:
+    """Per target of the send window, keyed like the preflight targets
+    ("slot-A-S", "feeder-N"): remaining weight and fill level of the bound
+    spool (weight_g, pct) and the filament's sub-type (sub). A key is left
+    out where it is not known; a target with neither is left out."""
+    try:
+        state = _parse_state(await _query_state_gated())
+    except Exception as e:
+        raise HTTPException(503, f"printer state unavailable: {e}")
+    out: dict = {}
+    for tid, grams in _spool_target_grams(state).items():
+        # fill level as on the dashboard: a 1 kg spool is full
+        out[tid] = {"weight_g": round(grams, 1),
+                    "pct": max(4, min(100, int(round(grams / 10.0))))}
+    # sub-type of what sits in each target ("Support", "Silk", "Matte")
+
+    def _sub(value):
+        s = str(value or "").strip()
+        return "" if s.lower() == "none" else s
+    for a in state.get("aces") or []:
+        for sl in (a or {}).get("slots") or []:
+            sub = _sub((sl or {}).get("subtype"))
+            if sub:
+                out.setdefault("slot-%s-%s" % (a.get("idx"), sl.get("idx")),
+                               {})["sub"] = sub
+    for th in state.get("toolheads") or []:
+        sub = _sub((th or {}).get("subtype"))
+        if sub and (th.get("feeder") or th.get("manual")):
+            out.setdefault("feeder-%s" % th.get("idx"), {})["sub"] = sub
+    return {"spools": out}
+
+
+@app.get("/api/orca/options")
+async def orca_options() -> dict:
+    """Current printer settings for the send window of a slicer plugin."""
+    try:
+        now = await _send_options_now()
+    except Exception as e:
+        raise HTTPException(503, f"printer state unavailable: {e}")
+    return {k: v for k, v in now.items() if not k.startswith("_")}
+
+
+@app.post("/api/orca/options")
+async def orca_options_set(req: _SendOptions) -> dict:
+    """Apply the settings chosen in the send window. Only what differs
+    from the printer's current value is sent."""
+    try:
+        now = await _send_options_now()
+    except Exception as e:
+        raise HTTPException(503, f"printer state unavailable: {e}")
+    cmds = _send_option_commands(now, req.model_dump())
+    for line in cmds:
+        try:
+            await _mr_post("/printer/gcode/script", {"script": line},
+                           timeout=30.0)
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(
+                409, "%s: %s" % (line.split(" ")[0],
+                                 (e.response.text or "").strip()[:300]))
+        except httpx.HTTPError as e:
+            raise HTTPException(502, f"moonraker: {e}")
+        _trace.info("send option: %s", line)
+    return {"ok": True, "sent": cmds}
+
+
+@app.get("/api/orca/profile")
+async def orca_profile_download(nozzle: str = "0.4") -> Response:
+    """Snapmaker Orca printer profile with virtual multiACE tools (T4.. =
+    ACE/slot, resolved on the printer by ACE_TOOL). Built from the live
+    state: one tool per connected ACE slot, slot colours as extruder
+    colours. Import in the slicer via File > Import > Import Configs."""
+    import orca_profile
+    try:
+        state = _parse_state(await _query_state_gated())
+    except Exception as e:
+        raise HTTPException(503, f"printer state unavailable: {e}")
+    try:
+        body = orca_profile.profile_json(state, nozzle)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    fname = "%s %s.json" % (orca_profile.PROFILE_NAME, nozzle)
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={"Content-Disposition":
+                 'attachment; filename="%s"' % fname})
 
 @app.post("/api/spools/import")
 async def import_spools(file: UploadFile = File(...),
@@ -2927,15 +5800,32 @@ async def _spoolman_refresh_known(base: str, spools: dict,
 # rows go to the browser as a filtered top-50 and are forgotten.
 _spoolman_cache: dict = {"ts": 0.0, "base": "", "rows": []}
 
+def _spoolman_norm_url(url) -> str:
+    """The Spoolman address as the HTTP client needs it: an address typed
+    without a scheme ('10.0.0.5:7912') gets http://, a trailing slash
+    goes."""
+    url = str(url or "").strip().rstrip("/")
+    if url and not re.match(r"^[A-Za-z][A-Za-z0-9+.\-]*://", url):
+        url = "http://" + url
+    return url
+
+
 async def _spoolman_collection(base: str) -> list:
     now = time.time()
     if _spoolman_cache["base"] == base \
             and now - _spoolman_cache["ts"] < 10.0:
         return _spoolman_cache["rows"]
-    async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
-        r = await client.get(f"{base}/api/v1/spool")
-        r.raise_for_status()
-        rows = r.json()
+    try:
+        async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
+            r = await client.get(f"{base}/api/v1/spool")
+            r.raise_for_status()
+            rows = r.json()
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(502, "Spoolman at %s answered %s"
+                            % (base, e.response.status_code))
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
+        raise HTTPException(502, "Spoolman not reachable at %s (%s)"
+                            % (base, str(e) or type(e).__name__))
     if not isinstance(rows, list):
         raise HTTPException(502, "Spoolman returned no spool list")
     _spoolman_cache.update({"ts": now, "base": base, "rows": rows})
@@ -3038,6 +5928,351 @@ async def spoolman_adopt(payload: dict | None = None) -> dict:
         raise HTTPException(400, "spool mode is local - adopt disabled")
     return {"ok": True, "id": await _spoolman_adopt_one(smid)}
 
+# --- ENHANCED_SPOOLMAN_MANAGER_V1 ---
+# Spoolman is authoritative; Klipper alone writes local bindings.
+# Read endpoints never import inventory, and unknown RFID tags are never adopted.
+
+def _manager_number(value):
+    try:
+        n = float(value)
+        return round(n, 2) if math.isfinite(n) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _manager_state():
+    return _parse_state
+
+
+async def _manager_context():
+    state = _parse_state(await _query_state_gated())
+    base = str(state.get('spoolman_url') or '').strip().rstrip('/')
+    if not base:
+        raise HTTPException(409, 'Spoolman address is not configured')
+    return state, base
+
+
+def _manager_require_idle(state):
+    # 1.94 parsed state exposes printer_state, not print_status.
+    # Fail closed for unknown, busy, printing, paused and error states.
+    current = str(state.get('printer_state') or '').lower()
+    if current not in ('standby', 'idle', 'ready', 'complete', 'cancelled'):
+        raise HTTPException(409, 'Yazici guvenli bosta durumda degil; makara ayarlari degistirilemez')
+
+
+def _manager_int(value, label, minimum=0, maximum=99999999):
+    if isinstance(value, bool) or not str(value).isdigit():
+        raise HTTPException(400, f'{label}: tam sayi bekleniyor')
+    n = int(value)
+    if n < minimum or n > maximum:
+        raise HTTPException(400, f'{label}: gecersiz aralik')
+    return n
+
+
+def _manager_slot(state, ai, si):
+    for ace in (state.get('aces') or []):
+        if ace.get('idx') == ai:
+            for slot in (ace.get('slots') or []):
+                if slot.get('idx') == si:
+                    return slot
+    raise HTTPException(404, 'ACE yuvasi bulunamadi')
+
+
+def _manager_local_by_sm(state):
+    return {str(v.get('spoolman_id')): str(v.get('id') or k)
+            for k, v in (state.get('spools') or {}).items()
+            if isinstance(v, dict) and str(v.get('spoolman_id') or '').strip()}
+
+
+def _manager_bound_slot(state, smid):
+    locid = _manager_local_by_sm(state).get(str(smid))
+    if locid:
+        for k, v in (state.get('spool_binding') or {}).items():
+            if str(v) == locid:
+                return k
+    return None
+
+
+def _manager_pending_mm(state, smid):
+    locid = _manager_local_by_sm(state).get(str(smid))
+    if not locid:
+        return 0.0
+    obj = (state.get('spools') or {}).get(locid, {})
+    try:
+        d = float(obj.get('used_mm') or 0) - float(obj.get('spoolman_synced_mm') or 0)
+        return max(0.0, d)
+    except (TypeError, ValueError):
+        raise HTTPException(409, 'Yerel tuketim sayaci gecersiz; gramaj duzeltmesi guvensiz')
+
+
+def _manager_cache_expire():
+    _spoolman_cache['ts'] = 0.0
+
+
+async def _manager_spool_patch(base, smid, data):
+    async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
+        try:
+            r = await client.patch(f'{base}/api/v1/spool/{smid}', json=data)
+            r.raise_for_status()
+            result = r.json()
+        except httpx.HTTPStatusError as e:
+            raise HTTPException(502, 'Spoolman guncellemeyi reddetti: HTTP %s %s'
+                                % (e.response.status_code, e.response.text[:200]))
+        except (httpx.HTTPError, ValueError) as e:
+            raise HTTPException(502, 'Spoolman baglantisi: %s' % str(e)[:200])
+    _manager_cache_expire()
+    return result
+
+
+@app.get('/api/spoolman/manager')
+async def enhanced_spoolman_manager_page():
+    path = Path(FRONTEND_DIR) / 'spoolman-manager.html'
+    if not path.is_file():
+        raise HTTPException(404, 'Spoolman manager HTML not installed')
+    return FileResponse(path, media_type='text/html; charset=utf-8',
+                        headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/api/spoolman/manager/data')
+async def enhanced_spoolman_manager_data() -> dict:
+    state, base = await _manager_context()
+    rows = []
+    local = _manager_local_by_sm(state)
+    for sp in await _spoolman_collection(base):
+        if not isinstance(sp, dict):
+            continue
+        fil = sp.get('filament') or {}
+        ven = fil.get('vendor') or {}
+        smid = str(sp.get('id') or '')
+        color = str(fil.get('color_hex') or '').strip().lstrip('#')
+        if not color:
+            color = str(fil.get('multi_color_hexes') or '').split(',')[0].lstrip('#')
+        rows.append({
+            'id': smid, 'filament_id': fil.get('id'),
+            'name': str(fil.get('name') or ''),
+            'vendor': str(ven.get('name') or ''),
+            'material': str(fil.get('material') or ''),
+            'color': color[:6],
+            'used_g': _manager_number(sp.get('used_weight')),
+            'remaining_g': _manager_number(sp.get('remaining_weight')),
+            'initial_g': _manager_number(sp.get('initial_weight')),
+            'price': _manager_number(sp.get('price')),
+            'registered': sp.get('registered'),
+            'last_used': sp.get('last_used'),
+            'location': str(sp.get('location') or ''),
+            'comment': str(sp.get('comment') or ''),
+            'archived': bool(sp.get('archived')),
+            'local_id': local.get(smid),
+            'bound_slot': _manager_bound_slot(state, smid),
+            'pending_mm': round(_manager_pending_mm(state, smid), 1),
+        })
+    rows.sort(key=lambda x: int(x['id']) if x['id'].isdigit() else 0)
+    slots = []
+    for ace in (state.get('aces') or []):
+        ai = ace.get('idx')
+        if not isinstance(ai, int):
+            continue
+        for sl in (ace.get('slots') or []):
+            si = sl.get('idx')
+            if not isinstance(si, int):
+                continue
+            key = f'{ai}_{si}'
+            loc_id = (state.get('spool_binding') or {}).get(key)
+            current = (state.get('spools') or {}).get(str(loc_id), {})
+            slots.append({
+                'ace': ai, 'slot': si, 'name': f'ACE {ai + 1} / Yuva {si + 1}',
+                'state': sl.get('state') or 'unknown',
+                'material': sl.get('material') or '', 'sku': sl.get('sku') or '',
+                'uid': sl.get('uid') or '', 'bound_sm': str(current.get('spoolman_id') or ''),
+            })
+    # Enumerate filament catalog only for user-initiated new-spool creation.
+    filaments = []
+    try:
+        async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
+            r = await client.get(f'{base}/api/v1/filament')
+            r.raise_for_status()
+            catalog = r.json()
+            if isinstance(catalog, list):
+                filaments = [
+                    {'id': x.get('id'), 'name': x.get('name') or '',
+                     'material': x.get('material') or '',
+                     'vendor': ((x.get('vendor') or {}).get('name') or ''),
+                     'weight': _manager_number(x.get('weight'))}
+                    for x in catalog if isinstance(x, dict)
+                ]
+    except Exception as e:
+        _trace.info('Spoolman manager catalog unavailable: %s', e)
+    return {'spools': rows, 'slots': slots, 'filaments': filaments,
+            'mode': state.get('spool_mode'),
+            'auto_sync': bool(state.get('spoolman_auto')),
+            'auto_adopt': bool(state.get('spoolman_tag_auto_adopt')),
+            'printing': str(state.get('printer_state') or '').lower()
+                        not in ('standby', 'idle', 'ready', 'complete', 'cancelled')}
+
+
+@app.post('/api/spoolman/manager/bind')
+async def enhanced_spoolman_manager_bind(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    ai = _manager_int(payload.get('ace'), 'ace', 0, 3)
+    si = _manager_int(payload.get('slot'), 'slot', 0, 3)
+    if payload.get('confirm') is not True:
+        raise HTTPException(400, 'Fiziksel makara dogrulamasi gerekli')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        if state.get('spool_mode') != 'spoolman':
+            raise HTTPException(409, 'Bu baglanti yalnizca Spoolman modunda yapilabilir')
+        slot = _manager_slot(state, ai, si)
+        if (slot.get('state') or '') in ('empty', 'unknown', ''):
+            raise HTTPException(409, 'Yuvada fiziksel makara dogrulanamadi')
+        key = f'{ai}_{si}'
+        held = _manager_bound_slot(state, smid)
+        if held and held != key:
+            raise HTTPException(409, 'Bu makara zaten %s yuvasina bagli' % held)
+        lid = await _spoolman_adopt_one(str(smid))
+        # Only explicit human action can bind a spool; learn RFID UID if present.
+        await _mr_post('/printer/gcode/script',
+                       {'script': 'ACE_SPOOL_ASSIGN ACE=%d SLOT=%d ID=%s LEARN_UID=1'
+                                  % (ai, si, lid)}, timeout=_MR_SPOOL_GCODE_TIMEOUT)
+        latest = _parse_state(await _query_state_gated())
+        bound = (latest.get('spool_binding') or {}).get(key)
+        if str(bound) != str(lid):
+            raise HTTPException(502, 'Atama sonrasinda ACE baglantisi dogrulanamadi')
+        return {'ok': True, 'id': lid, 'spoolman_id': str(smid),
+                'ace': ai, 'slot': si,
+                'uid_seen': bool(str(slot.get('uid') or '').strip()),
+                'warning': ('' if slot.get('uid') else
+                    'Kart UID okunamadi. Bir sonraki RFID taramasinda bu atama '
+                    'dogrulanamayabilir; yuvayi fiziksel olarak kontrol edin.')}
+
+
+@app.post('/api/spoolman/manager/unbind')
+async def enhanced_spoolman_manager_unbind(payload: dict) -> dict:
+    ai = _manager_int(payload.get('ace'), 'ace', 0, 3)
+    si = _manager_int(payload.get('slot'), 'slot', 0, 3)
+    if payload.get('confirm') is not True:
+        raise HTTPException(400, 'Onay gerekli')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, _ = await _manager_context()
+        _manager_require_idle(state)
+        if state.get('spool_mode') != 'spoolman':
+            raise HTTPException(409, 'Baglanti yalnizca Spoolman modunda kaldirilabilir')
+        _manager_slot(state, ai, si)
+        await _mr_post('/printer/gcode/script',
+                       {'script': f'ACE_SPOOL_ASSIGN ACE={ai} SLOT={si}'},
+                       timeout=_MR_SPOOL_GCODE_TIMEOUT)
+        return {'ok': True}
+
+
+@app.post('/api/spoolman/manager/weight')
+async def enhanced_spoolman_manager_weight(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    weight = _manager_number(payload.get('remaining_g'))
+    if weight is None or not 0 <= weight <= 10000:
+        raise HTTPException(400, 'Kalan gram 0-10000 arasinda olmali')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        if _manager_pending_mm(state, smid) > .5:
+            raise HTTPException(409, 'Bu makarada henuz Spoolman a aktarilmamis tuketim var. '
+                                     'Once senkronizasyonu tamamlayin.')
+        await _manager_spool_patch(base, smid, {'remaining_weight': weight})
+        message = ''
+        try:
+            await _spoolman_refresh_known(base, state.get('spools') or {}, force=True)
+        except Exception as e:
+            message = 'Spoolman duzeldi; yerel onbellek sonraki senkronizasyonda guncellenecek: %s' % e
+        return {'ok': True, 'warning': message}
+
+
+@app.post('/api/spoolman/manager/edit')
+async def enhanced_spoolman_manager_edit(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    patch = {}
+    for k in ('location', 'comment'):
+        if k in payload:
+            value = str(payload[k] or '').strip()
+            if len(value) > 250:
+                raise HTTPException(400, '%s cok uzun' % k)
+            patch[k] = value or None
+    if 'price' in payload:
+        if payload['price'] is None or str(payload['price']).strip() == '':
+            patch['price'] = None
+        else:
+            price = _manager_number(payload['price'])
+            if price is None or price < 0 or price > 1000000:
+                raise HTTPException(400, 'Gecersiz fiyat')
+            patch['price'] = price
+    if not patch:
+        raise HTTPException(400, 'Degistirilecek alan yok')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        await _manager_spool_patch(base, smid, patch)
+        return {'ok': True}
+
+
+@app.post('/api/spoolman/manager/create')
+async def enhanced_spoolman_manager_create(payload: dict) -> dict:
+    filid = _manager_int(payload.get('filament_id'), 'filament_id', 1)
+    content = {'filament_id': filid}
+    if payload.get('remaining_g') is not None and str(payload.get('remaining_g')).strip():
+        n = _manager_number(payload['remaining_g'])
+        if n is None or not 0 <= n <= 10000:
+            raise HTTPException(400, 'Gecersiz gramaj')
+        content['remaining_weight'] = n
+    for field in ('location', 'comment'):
+        value = str(payload.get(field) or '').strip()
+        if len(value) > 250:
+            raise HTTPException(400, 'Alan cok uzun: %s' % field)
+        if value:
+            content[field] = value
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        async with httpx.AsyncClient(timeout=_SPOOLMAN_TIMEOUT) as client:
+            try:
+                r = await client.post(f'{base}/api/v1/spool', json=content)
+                r.raise_for_status()
+                sp = r.json()
+            except httpx.HTTPStatusError as e:
+                raise HTTPException(502, 'Spoolman yeni makara kaydini reddetti: '
+                                         'HTTP %s %s' % (e.response.status_code, e.response.text[:180]))
+            except (httpx.HTTPError, ValueError) as e:
+                raise HTTPException(502, 'Spoolman kayit hatasi: %s' % str(e)[:180])
+        _manager_cache_expire()
+        return {'ok': True, 'id': sp.get('id')}
+
+
+@app.post('/api/spoolman/manager/archive')
+async def enhanced_spoolman_manager_archive(payload: dict) -> dict:
+    smid = _manager_int(payload.get('spoolman_id'), 'spoolman_id', 1)
+    archived = payload.get('archived')
+    if not isinstance(archived, bool) or payload.get('confirm') is not True:
+        raise HTTPException(400, 'Acik arsivleme onayi gerekli')
+    if _spoolman_lock.locked():
+        raise HTTPException(409, 'Spoolman senkronizasyonu devam ediyor')
+    async with _spoolman_lock:
+        state, base = await _manager_context()
+        _manager_require_idle(state)
+        if archived and _manager_bound_slot(state, smid):
+            raise HTTPException(409, 'Yuvaya bagli makara arsivlenemez; once baglantiyi kaldirin')
+        if _manager_pending_mm(state, smid) > .5:
+            raise HTTPException(409, 'Bekleyen tuketim kaydi varken arsivleme yapilamaz')
+        await _manager_spool_patch(base, smid, {'archived': archived})
+        return {'ok': True}
+# --- END ENHANCED_SPOOLMAN_MANAGER_V1 ---
+
 # Tags the unattended sweep tried and Spoolman ANSWERED FOR NEGATIVELY,
 # {slot_key: sku}. Keyed by the TAG, so a different roll in the same slot is
 # tried again while a spool Spoolman does not know is not re-fetched every
@@ -3069,6 +6304,8 @@ async def _spoolman_sweep_tags(strict: bool = False) -> dict:
     occupied, still-unbound slot whose LAST tag read carries our own
     SM<id> scheme is adopted and bound in one sweep - the rolls stay in
     their slots, nothing needs re-inserting or hand-adopting.
+    A slot's card UID (8/14/20 hex) is tried first, against `card_uids`
+    only; its sku follows as the fallback.
     Accepted tag forms (each with or without a leading '#'):
       SM<digits> / bare digits - lookup by Spoolman id (the tag-writer
         community's convention; the residual risk that a purely numeric
@@ -3099,19 +6336,29 @@ async def _spoolman_sweep_tags(strict: bool = False) -> dict:
     binding = state.get("spool_binding") or {}
     adopted, errs = 0, []
     coll = None   # collection, fetched lazily on the first non-SM code
-    # Work items: (key, raw code, assign script template, bare_digits_are_id).
-    # Slots and heads resolve through ONE loop so the two paths cannot
-    # drift; only the code SOURCE and the assign target differ.
+    # Work items: (key, raw code, assign script template, bare_digits_are_id,
+    # is_uid). Slots and heads resolve through ONE loop so the two paths
+    # cannot drift; only the code SOURCE and the assign target differ.
+    # A slot contributes its card UID FIRST (the per-chip key, card_uids
+    # compare only - never a Spoolman id) and its sku as the fallback; the
+    # first code that adopts wins the slot.
     items: list = []
     for ace in state.get("aces") or []:
         for sl in ace.get("slots") or []:
             if (sl.get("state") or "") in ("", "empty", "unknown"):
                 continue
-            items.append((f"{ace.get('idx')}_{sl.get('idx')}",
-                          str(sl.get("sku") or "").strip(),
-                          f"ACE_SPOOL_ASSIGN ACE={ace.get('idx')} "
-                          f"SLOT={sl.get('idx')} ID={{lid}}",
-                          True))
+            key = f"{ace.get('idx')}_{sl.get('idx')}"
+            tpl = (f"ACE_SPOOL_ASSIGN ACE={ace.get('idx')} "
+                   f"SLOT={sl.get('idx')} ID={{lid}}")
+            uid = _card_canon(str(sl.get("uid") or "").strip().lstrip("#"))
+            # RFID identity must survive UI filament overrides.
+            # Override SKU is intentionally blank for display purposes.
+            rfid_data = sl.get("rfid_data") or {}
+            sku = str(rfid_data.get("sku") or sl.get("sku") or "").strip()
+            if uid:
+                items.append((key, uid, tpl, False, True))
+            if sku and _card_canon(sku.lstrip("#")) != uid:
+                items.append((key, sku, tpl, True, False))
     # Head loop (feeder/manual): Klipper fills head_tag_seen only for
     # non-ACE heads, from the STOCK feeder reader's card UID (hex) or M1
     # SKU int. Bare digits are NOT treated as a Spoolman id here - feeder
@@ -3126,17 +6373,29 @@ async def _spoolman_sweep_tags(strict: bool = False) -> dict:
         if code:
             items.append((f"h{h}", code,
                           f"ACE_SPOOL_ASSIGN HEAD={h} ID={{lid}}",
-                          False))
-    for key, sku_raw, script_tpl, bare_id_ok in items:
-        if key in binding:
+                          False, False))
+    done: set = set()
+    for key, sku_raw, script_tpl, bare_id_ok, is_uid in items:
+        if key in binding or key in done:
             continue
         sku = sku_raw.lstrip("#").lower()
-        m = re.fullmatch(r"(?:sm)?(\d+)" if bare_id_ok else r"sm(\d+)", sku)
-        # Everything else (3-19 chars, tag SKU hard cap) goes to the
-        # card_uids compare; shorter reads are junk, not codes.
-        if not m and not (3 <= len(sku) <= 19):
-            continue
-        if not strict and _sweep_tried.get(key) == sku:
+        if is_uid:
+            # Card UID: plain hex of a 4-, 7- or 10-byte chip, nothing else.
+            m = None
+            if len(sku) not in (8, 14, 20) or any(
+                    ch not in "0123456789abcdef" for ch in sku):
+                continue
+        else:
+            m = re.fullmatch(r"(?:sm)?(\d+)" if bare_id_ok else r"sm(\d+)",
+                             sku)
+            # Everything else (3-19 chars, tag SKU hard cap) goes to the
+            # card_uids compare; shorter reads are junk, not codes.
+            if not m and not (3 <= len(sku) <= 19):
+                continue
+        # Remembered per slot AND code kind, so a definitive answer for
+        # the UID does not block the sku (and the other way round).
+        tkey = f"{key}|{'uid' if is_uid else 'code'}"
+        if not strict and _sweep_tried.get(tkey) == sku:
             # Spoolman already answered definitively for THIS tag (id
             # branch: 404; card branch: UID on multiple spools).
             # Retrying every minute would hammer the instance / spam
@@ -3168,20 +6427,21 @@ async def _spoolman_sweep_tags(strict: bool = False) -> dict:
                 continue
             if len(hits) > 1:
                 ids = ", ".join(f"#{sp.get('id')}" for sp in hits)
-                _sweep_tried[key] = sku
+                _sweep_tried[tkey] = sku
                 errs.append(f"{key}: card UID {uid} on multiple "
                             f"spools: {ids} - fix in Spoolman")
                 continue
             smid_s = str(hits[0].get("id", ""))
             tag_sku = sku_raw
-        _sweep_tried[key] = sku
+        _sweep_tried[tkey] = sku
         try:
             lid = await _spoolman_adopt_one(smid_s, tag_sku=tag_sku)
             await _mr_post("/printer/gcode/script", {
                 "script": script_tpl.format(lid=lid)},
                 timeout=_MR_SPOOL_GCODE_TIMEOUT)
             adopted += 1
-            _sweep_tried.pop(key, None)
+            done.add(key)
+            _sweep_tried.pop(tkey, None)
             _trace.info("spoolman tag adopt: %s -> SM%s (local #%s%s)",
                         key, smid_s, lid,
                         " via card_uid" if tag_sku else "")
@@ -3192,7 +6452,7 @@ async def _spoolman_sweep_tags(strict: bool = False) -> dict:
         except Exception as e:
             # Timeout / connection / anything else: says nothing about
             # the spool, so let the next tick try again.
-            _sweep_tried.pop(key, None)
+            _sweep_tried.pop(tkey, None)
             # str(httpx.ReadTimeout()) is EMPTY - the bare "0_1: " it
             # logged cost a round of guessing. Name the class instead.
             # str(e), not `e or ...`: an exception object is TRUTHY even
@@ -3274,7 +6534,8 @@ async def _sweep_kick_run() -> None:
 
 _ACEFW_DIR = Path("/tmp/multiace-acefw")
 _acefw = {"state": "idle", "pct": None, "msg": "", "ace": None,
-          "result": None, "error": "", "file": "", "size": 0}
+          "result": None, "error": "", "file": "", "size": 0,
+          "calibration": ""}
 
 
 def _acefw_running() -> bool:
@@ -3283,19 +6544,26 @@ def _acefw_running() -> bool:
 
 @app.post("/api/acefw/upload")
 async def acefw_upload(file: UploadFile = File(...)) -> dict:
-    """Stage the firmware file (.bin or .swu). One staging slot - a second
-    upload replaces the first; extraction/validation happens at flash
-    time so the .swu password does not need to travel twice."""
+    """Stage a firmware file (.bin or .swu) for inspection and flashing."""
     if _acefw_running():
         raise HTTPException(409, "a firmware update is running")
-    _ACEFW_DIR.mkdir(parents=True, exist_ok=True)
-    dest = _ACEFW_DIR / "upload.bin"
     data = await file.read()
     if not data:
         raise HTTPException(400, "empty file")
+    return _acefw_stage(file.filename or "upload", data)
+
+
+def _acefw_stage(filename: str, data: bytes) -> dict:
+    """Put a firmware file into the one staging slot (upload or download)
+    and answer what the card needs to show it."""
+    if _acefw_running():
+        raise HTTPException(409, "a firmware update is running")
+    upload_id = hashlib.sha256(data).hexdigest()
+    _ACEFW_DIR.mkdir(parents=True, exist_ok=True)
+    dest = _ACEFW_DIR / "upload.bin"
     dest.write_bytes(data)
-    _acefw.update({"file": file.filename or "upload",
-                   "size": len(data), "state": "idle",
+    _acefw.update({"file": filename, "upload_id": upload_id,
+                   "size": len(data), "state": "idle", "calibration": "",
                    "msg": "", "error": "", "result": None, "pct": None})
     # Guess the version from the upload NAME (no password needed - the
     # inner name is only reachable once decrypted, that guess is refined
@@ -3304,15 +6572,173 @@ async def acefw_upload(file: UploadFile = File(...)) -> dict:
     guess = ""
     try:
         import ace2_ota
-        guess = ace2_ota.guess_version(file.filename or "")
+        guess = ace2_ota.guess_version(filename or "")
     except Exception:
         pass
+    # An ace2k image (tobecwb) carries its version and its own checksum;
+    # the flash route goes to the ace2k flasher for it.
+    image = {}
+    try:
+        import ace2k_flasher
+        image = ace2k_flasher.classify_image(str(dest))
+    except Exception as e:
+        image = {"kind": "", "error": str(e)}
+    _acefw["image"] = image
+    ace2k_image = None
+    if image.get("kind") == "ace2k":
+        try:
+            entry = ace2k_flasher.KNOWN_ACE2K.get(image.get("version") or "")
+        except Exception:
+            entry = None
+        ace2k_image = {"version": image.get("version") or "",
+                       "known": entry is not None,
+                       "tested": (entry or {}).get("tested", ""),
+                       "error": image.get("error", "")}
     # md5 of the upload: a Gen-1 image is identified by its bytes, not by
     # its name (the tunnel build ships as ACE_V1.3.863_tunnel_ops.bin), so
     # the card preselects the Gen-1 entry by md5.
     return {"ok": True, "name": _acefw["file"], "size": len(data),
             "version_guess": guess,
-            "md5": hashlib.md5(data).hexdigest()}
+            "md5": hashlib.md5(data).hexdigest(),
+            "upload_id": upload_id, "ace2k_image": ace2k_image}
+
+
+@app.post("/api/acefw/inspect")
+async def acefw_inspect(payload: dict) -> dict:
+    """Identify a staged Gen 2 image without releasing the MMU port."""
+    upload_id = payload.get("upload_id")
+    if not upload_id or upload_id != _acefw.get("upload_id"):
+        raise HTTPException(409, "Choose the firmware file again")
+    if _acefw_running():
+        raise HTTPException(409, "a firmware update is running")
+
+    import ace2_ota
+
+    path = str(_ACEFW_DIR / "upload.bin")
+    try:
+        fw = await asyncio.to_thread(
+            ace2_ota.load_image, path, "", payload.get("md5"),
+            payload.get("password") or None)
+    except ace2_ota.FlashError as e:
+        detail = str(e)
+        if detail.startswith("cannot decrypt .swu:"):
+            return {"password_required": True, "error": detail}
+        raise HTTPException(400, detail) from e
+    if upload_id != _acefw.get("upload_id"):
+        raise HTTPException(409, "Choose the firmware file again")
+
+    for version, entry in ace2_ota.KNOWN_FIRMWARE.items():
+        if version in ace2_ota.PATCH_SPECS:
+            continue
+        if (entry.get("md5"), entry["size"], entry["crc"]) == (
+                fw.image_md5, len(fw.data), fw.image_crc):
+            return {"version": version}
+    return {"version": ""}
+
+
+class _Ace2kDownload(BaseModel):
+    version: str
+
+
+# Published release assets pinned by size and SHA-256.
+_ACEFW_OPEN_RELEASES = {
+    "v1.1.61O-baseline": (
+        "ACE2-Open-V1.1.61O-baseline.bin",
+        79660,
+        "5286e6fe40a26815a48287d90c5626c192db280501bea9ab0b862e6898eb6c93",
+    ),
+}
+
+
+@app.post("/api/acefw/download_open")
+async def acefw_download_open(req: _Ace2kDownload) -> dict:
+    if _acefw_running():
+        raise HTTPException(409, "a firmware update is running")
+    release = _ACEFW_OPEN_RELEASES.get(req.version)
+    if release is None:
+        raise HTTPException(400, "This ACE2-Open release is not offered for download")
+    filename, size, digest = release
+    url = ("https://github.com/Simon-CR/ace2-pro-firmware-research/"
+           f"releases/download/{req.version}/{filename}")
+    data = bytearray()
+    try:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            async with client.stream("GET", url) as response:
+                response.raise_for_status()
+                async for chunk in response.aiter_bytes(chunk_size=8192):
+                    data.extend(chunk)
+                    if len(data) > size:
+                        raise HTTPException(502, "Unexpected ACE2-Open release size")
+    except httpx.HTTPError as exc:
+        _trace.warning("acefw: ACE2-Open download failed: %s", exc)
+        raise HTTPException(502, "ACE2-Open download from GitHub failed") from exc
+    if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
+        raise HTTPException(502, "ACE2-Open release integrity check failed")
+    return {**_acefw_stage(filename, bytes(data)), "open_release": req.version}
+
+
+@app.post("/api/acefw/download_ace2k")
+async def acefw_download_ace2k(req: _Ace2kDownload) -> dict:
+    """Fetch a listed ace2k release image from tobecwb's GitHub releases
+    into the staging slot, instead of an upload. Only versions on
+    KNOWN_ACE2K with a sha256, and the bytes must match it."""
+    if _acefw_running():
+        raise HTTPException(409, "a firmware update is running")
+    import ace2k_flasher
+    ver = (req.version or "").strip()
+    if not ace2k_flasher.downloadable(ver):
+        raise HTTPException(400, f"ace2k {ver or '?'} is not offered for "
+                                 "download")
+    url = ace2k_flasher.release_url(ver)
+    try:
+        async with httpx.AsyncClient(
+                timeout=ace2k_flasher.DOWNLOAD_TIMEOUT_S,
+                follow_redirects=True) as client:
+            r = await client.get(url)
+            r.raise_for_status()
+            data = r.content
+    except Exception as e:
+        _trace.warning("acefw: ace2k %s download failed: %s", ver, e)
+        raise HTTPException(502, f"download of ace2k {ver} failed: "
+                                 f"{str(e) or type(e).__name__}")
+    if not data or len(data) > ace2k_flasher.DOWNLOAD_MAX_BYTES:
+        raise HTTPException(502, f"download of ace2k {ver}: unexpected "
+                                 f"size {len(data)} bytes")
+    try:
+        ace2k_flasher.check_download(ver, data)
+    except ace2k_flasher.FlasherError as e:
+        raise HTTPException(502, str(e))
+    _trace.info("acefw: ace2k %s downloaded from %s (%d bytes, sha256 ok)",
+                ver, url, len(data))
+    out = _acefw_stage(f"ace2k-{ver}.bin", data)
+    out["downloaded"] = True
+    return out
+
+
+def _ace2k_calibration_dir() -> str:
+    import ace2k_flasher
+    return ace2k_flasher.calibration_dir(MULTIACE_DATA_DIR)
+
+
+@app.get("/api/acefw/calibrations")
+async def acefw_calibrations() -> dict:
+    """The factory calibrations the ace2k flasher saved, newest first."""
+    import ace2k_flasher
+    d = await asyncio.to_thread(_ace2k_calibration_dir)
+    files = await asyncio.to_thread(ace2k_flasher.calibration_files, d)
+    return {"dir": d, "files": files}
+
+
+@app.get("/api/acefw/calibration/{name}")
+async def acefw_calibration(name: str):
+    """One saved calibration as a download. Only the tool's own file
+    names out of the calibration folder."""
+    import ace2k_flasher
+    d = await asyncio.to_thread(_ace2k_calibration_dir)
+    path = await asyncio.to_thread(ace2k_flasher.calibration_path, d, name)
+    if not path:
+        raise HTTPException(404, "no such calibration file")
+    return FileResponse(path, media_type="text/plain", filename=name)
 
 
 async def _acefw_run(ace: int, port: str, version: str,
@@ -3397,6 +6823,220 @@ async def _acefw_run(ace: int, port: str, version: str,
                     _acefw["state"], _acefw["result"], _acefw["error"])
 
 
+async def _acefw_release_confirmed(ace: int, upload_id=None) -> None:
+    """ACE_FW_RELEASE, then flash only against a CONFIRMED hold: if the
+    state does not show it, hand the port back and stop."""
+    if _acefw_running():
+        raise HTTPException(409, "a firmware update is already running")
+    if upload_id and upload_id != _acefw.get("upload_id"):
+        raise HTTPException(409, "Choose the firmware file again")
+    _acefw.update({"state": "releasing", "ace": ace, "pct": None,
+                   "msg": "releasing serial port", "error": "",
+                   "result": None, "calibration": ""})
+    try:
+        await _mr_post("/printer/gcode/script",
+                       {"script": f"ACE_FW_RELEASE ACE={ace}"})
+    except Exception as e:
+        _acefw.update({"state": "error", "error": f"release failed: {e}"})
+        raise HTTPException(500, f"ACE_FW_RELEASE failed: {e}")
+    state2 = _parse_state(await _query_state_gated())
+    entry2 = next((a for a in (state2.get("aces") or [])
+                   if int(a.get("idx", -1)) == ace), None)
+    if not (entry2 and entry2.get("fw_hold")):
+        try:
+            await _mr_post("/printer/gcode/script",
+                           {"script": f"ACE_FW_RESUME ACE={ace}"})
+        except Exception:
+            pass
+        _acefw.update({"state": "error",
+                       "error": "release not confirmed by the printer"})
+        raise HTTPException(500, "release not confirmed by the printer")
+
+
+def _acefw_ace2k_route(engine: str, image: dict, patch_to_open: bool):
+    """Which flash goes to the ace2k flasher: an ace2k image on an ACE 2
+    (stock, ACE2-Open or ace2k), and any image on a unit that runs ace2k
+    (the way back to the factory firmware). Returns 'ace2k', 'factory' or
+    None (the ACE 1 / ACE 2 engines)."""
+    kind = (image or {}).get("kind") or ""
+    if kind == "ace2k":
+        if engine == "iap_v1":
+            raise HTTPException(400, "an ace2k image is for an ACE 2 Pro, "
+                                     "not for an ACE Pro")
+        if engine in ("ota_v2", "ace2k"):
+            return "ace2k"
+        return None
+    if engine == "ace2k":
+        if patch_to_open:
+            raise HTTPException(
+                400, "the unit runs ace2k: flash the factory firmware "
+                     "1.1.31 first, ACE2-Open afterwards")
+        return "factory"
+    return None
+
+
+async def _acefw_run_ace2k(ace: int, port: str, target: str, version: str,
+                           password, md5, dry_run: bool,
+                           was_ace2k: bool) -> None:
+    """Flash with tobecwb's ace2k flasher (vendor/ace2k_flash.pyz), then
+    hand the port back: unchanged driver -> ACE_FW_RESUME; a unit that
+    changes between stock and ace2k -> ACE_FW_SET_DRIVER + FIRMWARE_RESTART
+    (its port is named in [ace] ace2k_ports, never guessed)."""
+    def _prog(pct, msg):
+        _acefw["pct"] = pct
+        _acefw["msg"] = str(msg)
+    after = "resume"
+    try:
+        import ace2k_flasher
+        _acefw["state"] = "flashing"
+        upload = str(_ACEFW_DIR / "upload.bin")
+        image = dict(_acefw.get("image") or {})
+        calib = await asyncio.to_thread(ace2k_flasher.calibration_dir,
+                                        MULTIACE_DATA_DIR)
+        if dry_run:
+            cmd = ace2k_flasher.command(upload, port, calib, MOONRAKER_URL,
+                                        identify=True)
+            code, lines = await ace2k_flasher.run(
+                cmd, calib, _prog, timeout=60.0,
+                log=lambda l: _trace.info("ace2k flasher: %s", l))
+            res = ace2k_flasher.verdict(code, lines, identify=True)
+            res.update({"dry_run": True, "engine": "ace2k",
+                        "image_ok": image.get("kind") in ("ace2k",
+                                                          "factory"),
+                        "size": image.get("size"),
+                        "crc": image.get("crc32", "-"),
+                        "md5": image.get("md5"),
+                        "source": ("ace2k %s" % image.get("version", "?")
+                                   if image.get("kind") == "ace2k"
+                                   else "factory .bin"
+                                   if image.get("kind") == "factory"
+                                   else "-"),
+                        "image_error": (image.get("error") or
+                                        "not a raw image for the unit")})
+            _acefw["result"] = res
+            return
+        image_path, flash_version = upload, None
+        if target == "factory":
+            # Stock 1.1.31 only, byte-exact (the ACE 2 gate), also out of
+            # a .swu package.
+            import ace2_ota
+            fw = await asyncio.to_thread(ace2_ota.load_image, upload,
+                                         version, md5, password)
+            ace2_ota.check_known(fw)
+            image_path = str(_ACEFW_DIR / "factory.bin")
+            await asyncio.to_thread(Path(image_path).write_bytes, fw.data)
+            flash_version = ace2k_flasher.FACTORY_VERSION
+        cmd = ace2k_flasher.command(image_path, port, calib, MOONRAKER_URL,
+                                    version=flash_version)
+        _trace.info("acefw: ace2k flasher %s, MMU %s, %s -> %s",
+                    ace2k_flasher.FLASHER_VERSION, ace, port,
+                    "ace2k " + version if target == "ace2k"
+                    else "factory " + version)
+        code, lines = await ace2k_flasher.run(
+            cmd, calib, _prog,
+            log=lambda l: _trace.info("ace2k flasher: %s", l))
+        # Saved before the first write, so also after a failed flash.
+        _acefw["calibration"] = ace2k_flasher.saved_calibration(lines)
+        # One file per unit: a copy of the factory backup goes again.
+        _pruned = await asyncio.to_thread(
+            ace2k_flasher.prune_calibrations, calib)
+        if _pruned:
+            _trace.info("acefw: %d duplicate calibration file(s) removed: %s",
+                        len(_pruned), ", ".join(sorted(_pruned)))
+            _acefw["calibration"] = _pruned.get(
+                _acefw["calibration"], _acefw["calibration"])
+        res = ace2k_flasher.verdict(code, lines)
+        res.update({"engine": "ace2k", "target": target, "new": version,
+                    "calibration_dir": calib})
+        _acefw["result"] = res
+        if target == "ace2k" and not was_ace2k:
+            after = "ace2k"
+        elif target == "factory" and was_ace2k:
+            after = "stock"
+    except Exception as e:
+        _acefw["error"] = str(e)
+        _trace.warning("acefw: ace2k flash failed: %s", e)
+    finally:
+        _acefw["state"] = "resuming"
+        try:
+            if after == "resume":
+                await _mr_post("/printer/gcode/script",
+                               {"script": f"ACE_FW_RESUME ACE={ace}"})
+            else:
+                await _mr_post("/printer/gcode/script",
+                               {"script": f"ACE_FW_SET_DRIVER ACE={ace} "
+                                          f"DRIVER={after}"})
+                try:
+                    await _mr_post("/printer/firmware_restart", {},
+                                   timeout=15.0)
+                except (httpx.ReadTimeout, httpx.ReadError,
+                        httpx.RemoteProtocolError):
+                    pass
+                if isinstance(_acefw.get("result"), dict):
+                    _acefw["result"]["restart"] = True
+            _acefw["state"] = "error" if _acefw["error"] else "done"
+        except Exception as e:
+            _acefw["error"] = ((_acefw["error"] + "; ") if _acefw["error"]
+                               else "") + f"hand-back failed: {e}"
+            _acefw["state"] = "error"
+            if after != "resume":
+                try:
+                    await _mr_post("/printer/gcode/script",
+                                   {"script": f"ACE_FW_RESUME ACE={ace}"})
+                except Exception:
+                    pass
+        _trace.info("acefw: finished state=%s result=%s error=%s",
+                    _acefw["state"], _acefw["result"], _acefw["error"])
+
+
+async def _acefw_flash_ace2k(ace: int, p: dict, dry_run: bool):
+    """The ace2k half of /api/acefw/flash: returns the response, or None
+    when this flash belongs to the ACE 1 / ACE 2 engines."""
+    image = dict(_acefw.get("image") or {})
+    if not (_ACEFW_DIR / "upload.bin").exists():
+        return None
+    state = _parse_state(await _query_state_gated())
+    entry = next((a for a in (state.get("aces") or [])
+                  if int(a.get("idx", -1)) == ace), None)
+    if entry is None:
+        return None
+    engine = str(entry.get("flash_engine") or "")
+    target = _acefw_ace2k_route(engine, image, bool(p.get("patch_to_open")))
+    if target is None:
+        return None
+    port = str(entry.get("serial_path") or "").strip()
+    if not port:
+        raise HTTPException(400, "MMU reports no serial path")
+    try:
+        import ace2k_flasher
+        ace2k_flasher.check_tool()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    version = ""
+    if target == "ace2k":
+        version = image.get("version") or ""
+        if not dry_run:
+            if image.get("error"):
+                raise HTTPException(400, image["error"])
+            try:
+                ace2k_flasher.check_known(image)
+            except Exception as e:
+                raise HTTPException(400, str(e))
+    else:
+        version = str(p.get("version") or "").strip()
+        if not dry_run and version != ace2k_flasher.FACTORY_VERSION:
+            raise HTTPException(
+                400, "the unit runs ace2k: only the factory firmware %s "
+                     "can be flashed back" % ace2k_flasher.FACTORY_VERSION)
+    await _acefw_release_confirmed(ace, p.get("upload_id"))
+    asyncio.create_task(_acefw_run_ace2k(
+        ace, port, target, version, p.get("password") or None,
+        p.get("md5") or None, dry_run, engine == "ace2k"))
+    return {"ok": True, "engine": "ace2k", "target": target}
+
+
 @app.post("/api/acefw/flash")
 async def acefw_flash(payload: dict | None = None) -> dict:
     """Release the port via Klipper, then flash in the background with the
@@ -3412,6 +7052,11 @@ async def acefw_flash(payload: dict | None = None) -> dict:
     except (TypeError, ValueError):
         raise HTTPException(400, "ace index required")
     dry_run = bool(p.get("dry_run"))
+    # tobecwb's ace2k flasher: an ace2k image, or a unit that runs ace2k.
+    # Decided by the staged file and the engine Klipper reports.
+    _ace2k = await _acefw_flash_ace2k(ace, p, dry_run)
+    if _ace2k is not None:
+        return _ace2k
     version = str(p.get("version") or "").strip()
     # The client's pick, before a patch target may overwrite it below. On
     # a Gen-1 target the patch stage does not exist, so the rewrite below
@@ -3484,14 +7129,17 @@ async def acefw_flash(payload: dict | None = None) -> dict:
     entry = next((a for a in (state.get("aces") or [])
                   if int(a.get("idx", -1)) == ace), None)
     if entry is None:
-        raise HTTPException(404, f"no ACE {ace}")
+        raise HTTPException(404, f"no MMU {ace}")
     port = str(entry.get("serial_path") or "").strip()
     if not port:
-        raise HTTPException(400, "ACE reports no serial path")
+        raise HTTPException(400, "MMU reports no serial path")
     # Which generation owns this unit? The web sends the same payload for
     # both; the routing is by the protocol Klipper detected, never by a
     # client flag - a V1 image can never be fed to the ACE 2 engine.
-    gen1 = str(entry.get("protocol") or "").lower() == "v1"
+    _engine = str(entry.get("flash_engine") or "")
+    if _engine not in ("iap_v1", "ota_v2"):
+        raise HTTPException(400, f"MMU {ace} has no flash engine ({_engine or 'none'})")
+    gen1 = _engine == "iap_v1"
     if gen1 and patch_to_open:
         # The ACE2-Open patcher is a Gen-2 stage on a Gen-2 stock image;
         # ignore the flag on a Gen-1 target instead of feeding the
@@ -3502,29 +7150,8 @@ async def acefw_flash(payload: dict | None = None) -> dict:
         version = version_req
         if not version and not dry_run:
             raise HTTPException(400, "a Gen-1 image id is required")
-    _acefw.update({"state": "releasing", "ace": ace, "pct": None,
-                   "msg": "releasing serial port", "error": "",
-                   "result": None})
-    try:
-        await _mr_post("/printer/gcode/script",
-                       {"script": f"ACE_FW_RELEASE ACE={ace}"})
-    except Exception as e:
-        _acefw.update({"state": "error", "error": f"release failed: {e}"})
-        raise HTTPException(500, f"ACE_FW_RELEASE failed: {e}")
-    # Paranoia gate: flash only against a CONFIRMED hold - if the state
-    # does not show it, hand the port back and stop.
-    state2 = _parse_state(await _query_state_gated())
-    entry2 = next((a for a in (state2.get("aces") or [])
-                   if int(a.get("idx", -1)) == ace), None)
-    if not (entry2 and entry2.get("fw_hold")):
-        try:
-            await _mr_post("/printer/gcode/script",
-                           {"script": f"ACE_FW_RESUME ACE={ace}"})
-        except Exception:
-            pass
-        _acefw.update({"state": "error",
-                       "error": "release not confirmed by the printer"})
-        raise HTTPException(500, "release not confirmed by the printer")
+    # Paranoia gate inside: flash only against a CONFIRMED hold.
+    await _acefw_release_confirmed(ace, p.get("upload_id"))
     asyncio.create_task(_acefw_run(
         ace, port, version, p.get("password") or None,
         p.get("md5") or None, dry_run, bool(p.get("force")),
@@ -3597,6 +7224,24 @@ async def acefw_versions() -> dict:
         # A broken Gen-1 module must not take the Gen-2 list down with it.
         out["gen1_versions"] = []
         out["gen1_error"] = str(e)
+    # ace2k (tobecwb): the released images and the vendored flasher. The
+    # image is chosen by the uploaded file (it carries its version).
+    try:
+        import ace2k_flasher
+        out["ace2k_versions"] = [
+            {"version": v, "tag": f"v{v}", "tested": e.get("tested", ""),
+             "md5": e.get("md5", ""),
+             "download": ace2k_flasher.downloadable(v)}
+            for v, e in sorted(ace2k_flasher.KNOWN_ACE2K.items(),
+                               reverse=True)]
+        out["ace2k_flasher"] = {
+            "version": ace2k_flasher.FLASHER_VERSION,
+            "available": ace2k_flasher.available(),
+            "factory": ace2k_flasher.FACTORY_VERSION}
+    except Exception as e:
+        out["ace2k_versions"] = []
+        out["ace2k_error"] = str(e)
+    out["open_releases"] = [{"version": tag, "tag": tag} for tag in _ACEFW_OPEN_RELEASES]
     return out
 
 # What this process last knew Spoolman's PA field to hold, per smid - the
@@ -3773,12 +7418,28 @@ def _raw_calibration(status: dict) -> dict:
     ace = status.get('ace', {}) or {}
     return ace.get('calibration') or {'state': 'idle', 'session_id': 0}
 
+def _moonraker_error_text(detail: str) -> str:
+    """Moonraker answers a failed G-code script with a JSON body that
+    carries the message next to a full traceback; the page only needs the
+    message. Anything that is not that JSON is returned unchanged."""
+    try:
+        body = json.loads(detail)
+    except (TypeError, ValueError):
+        return detail
+    error = body.get('error') if isinstance(body, dict) else None
+    if isinstance(error, dict) and error.get('message'):
+        return str(error['message'])
+    if isinstance(error, str) and error:
+        return error
+    return detail
+
 async def _dispatch_calibration(script: str) -> dict:
     try:
         return await _mr_post('/printer/gcode/script', {'script': script},
                               timeout=30.0)
     except httpx.HTTPStatusError as e:
-        detail = e.response.text if e.response is not None else str(e)
+        detail = _moonraker_error_text(
+            e.response.text if e.response is not None else str(e))
         raise HTTPException(
             status_code=e.response.status_code if e.response is not None else 502,
             detail=detail)
@@ -3821,16 +7482,29 @@ async def calibration_action(payload: CalibrationAction) -> dict:
         script = 'ACE_CALIBRATION_FEED'
     elif action == 'retract':
         length = int(payload.length or 0)
-        if length < 5 or length > 500:
-            raise HTTPException(400, 'retract length must be 5-500 mm')
+        if length < 5 or length > 5000:
+            raise HTTPException(400, 'retract length must be 5-5000 mm')
         script = 'ACE_CALIBRATION_RETRACT LENGTH=%d' % length
     elif action == 'feed_jog':
         length = int(payload.length or 0)
-        if length < 5 or length > 500:
-            raise HTTPException(400, 'forward jog length must be 5-500 mm')
+        if length < 5 or length > 5000:
+            raise HTTPException(400, 'forward jog length must be 5-5000 mm')
         script = 'ACE_CALIBRATION_FEED_JOG LENGTH=%d' % length
     elif action == 'mark_swap':
         script = 'ACE_CALIBRATION_MARK MARK=swap'
+    elif action == 'mark_undo':
+        script = 'ACE_CALIBRATION_MARK MARK=undo'
+    elif action == 'stop':
+        script = 'ACE_CALIBRATION_STOP'
+    elif action == 'resume':
+        script = 'ACE_CALIBRATION_RESUME'
+    elif action == 'home':
+        script = 'ACE_CALIBRATION_HOME'
+    elif action == 'verify_hub_jog':
+        length = int(payload.length or 0)
+        if length not in (5, 10, 25, 50):
+            raise HTTPException(400, 'hub jog must be 5, 10, 25 or 50 mm')
+        script = 'ACE_CALIBRATION_VERIFY ACTION=hub_jog LENGTH=%d' % length
     elif action == 'return_park':
         script = 'ACE_CALIBRATION_RETURN'
     elif action == 'verify_start':
@@ -3846,6 +7520,10 @@ async def calibration_action(payload: CalibrationAction) -> dict:
                 raise HTTPException(400, 'scope must be ace or slot')
             script += ' ACE=%d SLOT=%d HEAD=%d SCOPE=%s' % (
                 payload.ace, payload.slot, payload.head, scope)
+        values = (payload.load_budget, payload.swap, payload.retract)
+        if all(value is not None for value in values):
+            script += ' LOAD=%d SWAP=%d RETRACT=%d' % tuple(
+                int(value) for value in values)
     elif action == 'verify_continue':
         script = 'ACE_CALIBRATION_VERIFY ACTION=continue'
     elif action == 'verify_pause':
@@ -3919,9 +7597,126 @@ def _extract_params(text: str) -> tuple[dict[str, str], dict[int, dict[str, str]
             per_ace.setdefault(section, {})[key] = val
     return main, per_ace
 
+def _swap_cost_path() -> Optional[Path]:
+    """swap_cost.py, looked up like job_history.py: next to main.py first
+    (where the installer puts it on the printer), then <config>/tools, then
+    the checkout's multiace/tools."""
+    here = Path(__file__).resolve().parent
+    for cand in (here / "swap_cost.py",
+                 Path(_CFG_DIR) / "tools" / "swap_cost.py",
+                 here.parent.parent / "tools" / "swap_cost.py"):
+        if cand.is_file():
+            return cand
+    return None
+
+def _ensure_swap_cost() -> None:
+    """Hand preflight_core the cost model when its own imports found none.
+    Without it a preflight still works, it just has no estimate."""
+    if preflight_core._swap_cost is None:
+        path = _swap_cost_path()
+        if path is not None:
+            preflight_core.load_swap_cost(path)
+
+#: ace.cfg scalars the swap cost model reads: the lengths and speeds it can
+#: compute from, plus the purge policy values. The terms it cannot compute
+#: stay named constants in swap_cost.UNMEASURED_S.
+_SWAP_COST_KEYS = (
+    "feed_speed", "retract_speed", "load_length", "retract_length",
+    "swap_retract_length", "seat_overshoot_length", "swap_anti_ooze_retract",
+    "swap_purge_length", "swap_purge_min", "swap_purge_max",
+    "swap_purge_scale", "swap_purge_floor", "swap_purge_cap",
+    "filament_diameter",
+)
+_BG_LOAD_ENABLED_RE = re.compile(
+    r"^\s*load_enabled\s*:\s*(\S+)", re.IGNORECASE)
+
+def _as_float(value):
+    try:
+        return float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+
+def _read_bg_load_mode(text: str) -> str:
+    """[ace_bg_swap] load_enabled as "true" (full background swap, the
+    default), "transport" (the load stages at the toolhead sensor) or
+    "false" (background unload only). In the last two the arrival loads
+    inline with the full flush."""
+    in_section = False
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            in_section = s[1:-1].strip() == "ace_bg_swap"
+            continue
+        if in_section:
+            m = _BG_LOAD_ENABLED_RE.match(raw)
+            if m:
+                v = m.group(1).strip().lower()
+                if v in ("1", "true", "yes", "on"):
+                    return "true"
+                return "transport" if v == "transport" else "false"
+    return "true"
+
+def _read_bg_option(text: str, key: str):
+    """An active `key:` line in [ace_bg_swap], or None."""
+    rx = re.compile(r"^\s*%s\s*[:=]\s*(\S+)" % re.escape(key), re.IGNORECASE)
+    in_section = False
+    for raw in text.splitlines():
+        s = raw.strip()
+        if s.startswith("[") and s.endswith("]"):
+            in_section = s[1:-1].strip() == "ace_bg_swap"
+            continue
+        if in_section:
+            m = rx.match(raw)
+            if m:
+                return m.group(1)
+    return None
+
+def _swap_cost_params() -> dict:
+    """The cost model's inputs, straight out of [ace] / [ace N].
+
+    A user who lengthens their bowden gets a longer estimate without
+    touching any code: the mechanical terms come from the config, not from
+    hardcoded numbers.
+    """
+    try:
+        text = Path(MULTIACE_CFG_PATH).read_text(encoding="utf-8")
+        main, per_ace = _extract_params(text)
+    except Exception:
+        return {"main": {}, "per_ace": {}}
+    out: dict = {}
+    for key in _SWAP_COST_KEYS:
+        v = _as_float(main.get(key))
+        if v is not None:
+            out[key] = v
+    raw = str(main.get("purge_matrix", "")).strip().lower()
+    if raw:
+        out["purge_matrix"] = raw in ("1", "true", "yes", "on")
+    out["bg_load"] = _read_bg_load_mode(text)
+    pe = _as_float(_read_bg_option(text, "prime_extra"))
+    if pe is not None:
+        out["bg_prime_extra"] = pe
+    ps = _as_float(_read_bg_option(text, "prime_scale"))
+    if ps is not None:
+        out["bg_prime_scale"] = ps
+    tip_pull = _tipform_default_pull_s(text)
+    if tip_pull is not None:
+        out["tip_form_pull_s"] = tip_pull
+    per: dict = {}
+    for ace_idx, section in (per_ace or {}).items():
+        vals = {}
+        for key, raw in section.items():
+            v = _as_float(raw)
+            if v is not None and (key in _SWAP_COST_KEYS
+                                  or key.rsplit("_", 1)[0] in _SWAP_COST_KEYS):
+                vals[key] = v
+        if vals:
+            per[int(ace_idx)] = vals
+    return {"main": out, "per_ace": per}
+
 _TIPFORM_SECTION_RE = re.compile(r"^\[\s*ace_tipform\s*\]\s*$")
-_TIPFORM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_\-]*)\s*:\s*(.*)$")
-_TIPFORM_NAME_RE = re.compile(r"^[a-z0-9_\-]{1,32}$")
+_TIPFORM_KEY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_\-@]*)\s*:\s*(.*)$")
+# Optional "@<driver>" suffix = a row for heads fed by that driver only.
+_TIPFORM_NAME_RE = re.compile(r"^[a-z0-9_\-]{1,32}(@[a-z0-9_]{1,16})?$")
 _tipform_mod_cache: dict = {"sig": None, "mod": None}
 
 def _load_tipform_module():
@@ -3981,6 +7776,32 @@ def _extract_tipform(text: str) -> tuple[str, dict[str, str]]:
         else:
             tables[key] = val
     return mode, tables
+
+def _tipform_default_pull_s(text: str):
+    """Seconds the pull moves of the `default` [ace_tipform] table take, for
+    the swap estimate; None for the stock sequence (mode stock, no default
+    table, a table of parameters only, or anything that does not parse).
+    The estimate has no material per swap, so one table stands for all."""
+    try:
+        mode, tables = _extract_tipform(text)
+        raw = tables.get("default")
+        if mode != "custom" or not raw:
+            return None
+        mod = _load_tipform_module()
+        if mod is None:
+            return None
+        tokens = mod.parse_table(raw)[0]
+        moves = [(t[1], t[2]) for t in tokens if t[0] == "move"]
+        if not moves:
+            return None
+        _ensure_swap_cost()
+        sc = preflight_core._swap_cost
+        if sc is None or not hasattr(sc, "tip_pull_seconds"):
+            return None
+        pauses = sum(t[1] for t in tokens if t[0] == "pause")
+        return float(sc.tip_pull_seconds(moves, pauses))
+    except Exception:
+        return None
 
 def _rewrite_tipform_section(text: str, mode: str,
                              tables: dict[str, str]) -> str:
@@ -4049,7 +7870,8 @@ async def set_tipform(payload: TipformUpdate) -> dict:
             continue
         if key == "mode" or not _TIPFORM_NAME_RE.match(key):
             raise HTTPException(
-                400, "invalid table name %r (a-z, 0-9, _ and -, max 32)"
+                400, "invalid table name %r (a-z, 0-9, _ and -, max 32, "
+                "optionally @<driver>)"
                 % name)
         try:
             mod.parse_table(raw)
@@ -4114,7 +7936,29 @@ def _write_cfg_atomic(path, text: str) -> None:
     p = Path(path)
     tmp = p.with_suffix(p.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
+    _klipper_readable(tmp)
     os.replace(str(tmp), str(p))
+
+
+def _klipper_readable(path) -> None:
+    """Make a file this service wrote readable by Klipper before it replaces
+    the real one. The service runs as root: with a strict umask (e.g. 0077,
+    inherited from an SSH shell that restarted it) the new file came out
+    root-owned 0600 and Klipper, running as the printer user, failed with
+    "Unable to open config file". Readable by all, owned like its directory
+    when running as root. Best-effort."""
+    p = Path(path)
+    try:
+        os.chmod(str(p), 0o644)
+    except OSError:
+        pass
+    geteuid = getattr(os, "geteuid", None)
+    if geteuid is not None and geteuid() == 0:
+        try:
+            owner = p.parent.stat()
+            os.chown(str(p), owner.st_uid, owner.st_gid)
+        except OSError:
+            pass
 
 @app.get("/api/config")
 async def get_config() -> dict:
@@ -4230,7 +8074,14 @@ async def screen_available() -> dict:
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
             r = await client.head(SCREEN_PROBE_URL)
-            return {"available": r.status_code < 500}
+            if r.status_code in (405, 501):
+                # Some screen servers support GET but not HEAD.
+                # Stream only the response headers, not the image.
+                async with client.stream(
+                    "GET", SCREEN_PROBE_URL
+                ) as snapshot:
+                    return {"available": snapshot.status_code == 200}
+            return {"available": r.status_code == 200}
     except httpx.HTTPError as e:
         return {"available": False, "error": str(e)}
 
@@ -4397,7 +8248,7 @@ async def apply_snapshot(name: str, mode: str | None = None) -> dict:
             errors.append({
                 "head": idx, "ace": ace_i, "slot": slot_i,
                 "kind": "empty",
-                "message": (f"T{idx}: ACE {ace_i} / Slot {slot_i} ist leer "
+                "message": (f"T{idx}: MMU {ace_i} / Slot {slot_i} ist leer "
                             f"({(dt.get('material') or '?')} erwartet)"),
             })
             continue
@@ -4413,7 +8264,7 @@ async def apply_snapshot(name: str, mode: str | None = None) -> dict:
                 "head": idx, "ace": ace_i, "slot": slot_i, "kind": "material",
                 "want": want_mat, "have": have_mat,
                 "message": (f"T{idx}: Snapshot will {want_mat}, "
-                            f"ACE {ace_i} / Slot {slot_i} hat {have_mat or '?'}"),
+                            f"MMU {ace_i} / Slot {slot_i} hat {have_mat or '?'}"),
             })
         elif want_col and have_col and want_col.lower() != have_col.lower():
             warnings.append({
@@ -4563,6 +8414,7 @@ def _save_overrides_to_disk() -> None:
     try:
         tmp = p.with_suffix(p.suffix + ".tmp")
         tmp.write_text(json.dumps(_slot_overrides, indent=2), encoding="utf-8")
+        _klipper_readable(tmp)
         os.replace(str(tmp), str(p))
         try:
             _overrides_mtime = p.stat().st_mtime
@@ -4580,12 +8432,17 @@ def _drop_override_if_present(ace: int, slot: int) -> bool:
     key = _override_key(ace, slot)
     if key in _slot_overrides:
         old = _slot_overrides.pop(key, None)
-        _trace.info("override DROP gate==0 ACE %d / slot %d (was %s)", ace, slot, old)
+        _trace.info("override DROP gate==0 MMU %d / slot %d (was %s)", ace, slot, old)
         return True
     return False
 
 EJECT_DEBOUNCE_S = 0.5
 _eject_pending_since: dict[tuple[int, int], float] = {}
+# Last RFID read state per slot, and the slots seen empty since their label
+# was set: only a read that becomes successful (2) on such a slot drops the
+# kept hand-set label (see the remember-last-filament note in _parse_state).
+_last_rfid_status: dict[tuple[int, int], int] = {}
+_kept_slot_emptied: set[tuple[int, int]] = set()
 
 def _override_for(ace: int, slot: int) -> dict | None:
     """Return the override dict for this (ace, slot) if any meaningful
@@ -4613,7 +8470,7 @@ def _track_unload_clears(head_source: dict) -> None:
             key = _override_key(prev[0], prev[1])
             if key in _slot_overrides:
                 old = _slot_overrides.pop(key, None)
-                _trace.info("override DROP unload T%d (was loaded from ACE %d / slot %d): %s",
+                _trace.info("override DROP unload T%d (was loaded from MMU %d / slot %d): %s",
                             t, prev[0], prev[1], old)
                 changed = True
         _last_head_source[t] = (d, sl) if (d is not None and sl is not None) else None
@@ -4637,7 +8494,8 @@ async def set_slot_override(req: SlotOverride) -> dict:
     }
     old = _slot_overrides.get(key)
     _slot_overrides[key] = new
-    _trace.info("override SET via picker POST ACE %d / slot %d: %s -> %s",
+    _kept_slot_emptied.discard((req.ace, req.slot))     # a fresh label
+    _trace.info("override SET via picker POST MMU %d / slot %d: %s -> %s",
                 req.ace, req.slot, old, new)
     _save_overrides_to_disk()
     return {"ok": True, "key": key, "override": _slot_overrides[key]}
@@ -4647,7 +8505,7 @@ async def delete_slot_override(ace: int, slot: int) -> dict:
     key = _override_key(ace, slot)
     if key in _slot_overrides:
         old = _slot_overrides.pop(key, None)
-        _trace.info("override DROP via picker DELETE ACE %d / slot %d (was %s)",
+        _trace.info("override DROP via picker DELETE MMU %d / slot %d (was %s)",
                     ace, slot, old)
         _save_overrides_to_disk()
     return {"ok": True}
@@ -4746,7 +8604,162 @@ def _record_notification(text: str) -> dict | None:
             note["ttl"] = 8
     _notifications.append(note)
     _trace.info("notification %d captured: %s", note["id"], note["msg"])
+    _push_notification(note)
     return note
+
+# ---------------------------------------------------------------------------
+# Push notifications. The notifications above are captured here, in the
+# backend's Moonraker websocket loop, whether or not a browser is open. An
+# optional push URL forwards the errors (and, if chosen, the warnings) to a
+# phone: ntfy-style, one POST per message with the text as the body and the
+# title/priority/tags as headers. ntfy takes that as it is; any other
+# webhook receives the text body. Nothing is sent while the URL is empty.
+# Same directory and atomic-write pattern as OVERRIDE_FILE.
+# ---------------------------------------------------------------------------
+NOTIFY_FILE = os.environ.get(
+    "MULTIACE_NOTIFY_FILE",
+    os.path.join(_CFG_EXT_DIR, "multiace", "push_notify.json"),
+)
+_NOTIFY_LEVELS = ("error", "warn")      # error = errors only; warn = both
+_NOTIFY_URL_MAX = 500
+_NOTIFY_DEDUPE_S = 300.0                # the same text again within this
+_NOTIFY_BURST = (10, 60.0)              # at most 10 pushes per 60 s
+_notify_cfg: dict = {"url": "", "level": "error"}
+_notify_recent: dict = {}
+_notify_sent: deque = deque()
+
+def _notify_check_url(url: str) -> str:
+    """Normalised push URL or "" (off). http(s) only, no whitespace; anything
+    else is a 422."""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    if len(url) > _NOTIFY_URL_MAX or re.search(r"\s", url):
+        raise HTTPException(status_code=422, detail="invalid push URL")
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ("http", "https") or not u.netloc or not u.hostname:
+        raise HTTPException(status_code=422,
+                            detail="the push URL must start with http:// or https://")
+    return url
+
+def _notify_load() -> None:
+    try:
+        d = json.loads(Path(NOTIFY_FILE).read_text(encoding="utf-8"))
+        url = _notify_check_url(str(d.get("url") or ""))
+        level = d.get("level") if d.get("level") in _NOTIFY_LEVELS else "error"
+        _notify_cfg.update({"url": url, "level": level})
+    except Exception:
+        _notify_cfg.update({"url": "", "level": "error"})
+
+def _notify_save() -> None:
+    p = Path(NOTIFY_FILE)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    tmp.write_text(json.dumps(_notify_cfg, indent=2), encoding="utf-8")
+    os.replace(str(tmp), str(p))
+
+_notify_load()
+
+async def _notify_post(url: str, msg: str, level: str) -> tuple[bool, str]:
+    """One push. Never raises; (ok, short detail for the Test button)."""
+    heads = {
+        "Title": "multiACE warning" if level == "warn" else "multiACE error",
+        "Priority": "default" if level == "warn" else "high",
+        "Tags": "warning" if level == "warn" else "rotating_light",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as c:
+            r = await c.post(url, content=msg.encode("utf-8"), headers=heads)
+        if r.status_code >= 400:
+            return False, "HTTP %d" % r.status_code
+        return True, "HTTP %d" % r.status_code
+    except httpx.TimeoutException:
+        return False, "timeout"
+    except Exception as e:
+        _trace.info("push notification failed: %s", type(e).__name__)
+        return False, "connection failed"
+
+def _notify_wanted(note: dict, now: float) -> bool:
+    """Level filter, repeat filter and burst cap for one captured note."""
+    if not _notify_cfg["url"]:
+        return False
+    lvl = note.get("level")
+    if lvl == "error":
+        pass
+    elif lvl == "warn" and _notify_cfg["level"] == "warn":
+        pass
+    else:
+        return False
+    msg = str(note.get("msg") or "")
+    for k in [k for k, t in _notify_recent.items() if now - t > _NOTIFY_DEDUPE_S]:
+        del _notify_recent[k]
+    if msg in _notify_recent:
+        return False
+    while _notify_sent and now - _notify_sent[0] > _NOTIFY_BURST[1]:
+        _notify_sent.popleft()
+    if len(_notify_sent) >= _NOTIFY_BURST[0]:
+        return False
+    _notify_recent[msg] = now
+    _notify_sent.append(now)
+    return True
+
+_notify_tasks: set = set()
+
+async def _notify_deliver(url: str, msg: str, level: str) -> None:
+    """One push for a note _notify_wanted accepted. A failed send gives the
+    repeat reservation back, so the same error is retried the next time it
+    comes in instead of being suppressed for five minutes. (The burst cap
+    keeps counting the attempt, so a dead receiver stays bounded.)"""
+    ok, _detail = await _notify_post(url, msg, level)
+    if not ok:
+        _notify_recent.pop(msg, None)
+
+def _push_notification(note: dict) -> None:
+    """Forward a captured notification when a push URL is set. Fire and
+    forget on the running loop: a slow or dead receiver never holds up the
+    websocket loop."""
+    if not _notify_cfg["url"]:
+        return
+    if not _notify_wanted(note, time.time()):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # no loop to send on: undo the repeat reservation _notify_wanted made
+        _notify_recent.pop(str(note.get("msg") or ""), None)
+        return
+    t = loop.create_task(_notify_deliver(
+        _notify_cfg["url"], str(note.get("msg") or ""),
+        str(note.get("level") or "error")))
+    _notify_tasks.add(t)                  # asyncio keeps tasks only weakly
+    t.add_done_callback(_notify_tasks.discard)
+
+class _NotifySave(BaseModel):
+    url: str = ""
+    level: str = "error"
+
+@app.get("/api/notify-settings")
+async def get_notify_settings() -> dict:
+    return dict(_notify_cfg)
+
+@app.put("/api/notify-settings")
+async def put_notify_settings(req: _NotifySave) -> dict:
+    url = _notify_check_url(req.url)
+    if req.level not in _NOTIFY_LEVELS:
+        raise HTTPException(status_code=422, detail="level must be error or warn")
+    _notify_cfg.update({"url": url, "level": req.level})
+    _notify_save()
+    return {"ok": True, **_notify_cfg}
+
+@app.post("/api/notify-settings/test")
+async def test_notify_settings() -> dict:
+    """Send one test push to the SAVED url and report what the receiver
+    answered (the Config tab's Test button)."""
+    if not _notify_cfg["url"]:
+        raise HTTPException(status_code=409, detail="no push URL is set")
+    ok, detail = await _notify_post(
+        _notify_cfg["url"], "Test push from the multiACE web UI", "error")
+    return {"ok": ok, "detail": detail}
 
 _print_state_last = ""
 
@@ -4766,6 +8779,10 @@ async def _on_status_update(params: list) -> None:
     if not st or st == _print_state_last:
         return
     prev, _print_state_last = _print_state_last, st
+    if st == "printing" and prev != "paused":
+        # A print starts (resuming from a pause is the same print): the Z
+        # babystep allowance starts over.
+        _babystep_state["total"] = 0.0
     if st == "paused" and prev == "printing":
         # A spool is only ever swapped with the print paused, and pausing is
         # also when Klipper releases the binding of a slot whose gate ran
@@ -5032,6 +9049,7 @@ async def _moonraker_log_listener() -> None:
                     if not params:
                         continue
                     text = params[0]
+                    _record_console_line(text)
                     if (isinstance(text, str)
                             and _SPOOL_UNMATCHED_RE.search(text)):
                         # Klipper just read a tag with no table entry -
@@ -5089,17 +9107,51 @@ async def _spoolman_tag_sweep_loop() -> None:
 async def _start_log_listener() -> None:
     # Who runs this process decides what an update can restart (S98 starts
     # it as root; a lava-owned instance cannot restart the init scripts).
+    # os.getuid does not exist on Windows, where mock mode runs for UI work.
+    _uid = os.getuid() if hasattr(os, "getuid") else -1
     try:
         import pwd
-        _user = pwd.getpwuid(os.getuid()).pw_name
+        _user = pwd.getpwuid(_uid).pw_name
     except Exception:
         _user = "?"
     _trace.info("multiace web starting: pid=%d uid=%d user=%s cwd=%s",
-                os.getpid(), os.getuid(), _user, os.getcwd())
+                os.getpid(), _uid, _user, os.getcwd())
     asyncio.create_task(_moonraker_log_listener())
     asyncio.create_task(_spoolman_periodic_push())
     asyncio.create_task(_spoolman_startup_push())
     asyncio.create_task(_spoolman_tag_sweep_loop())
+    asyncio.create_task(_stepper_temp_sampler())
+
+@app.post("/api/debug/simulate")
+async def debug_simulate(payload: dict) -> dict:
+    """Inject a fake event so notification UI can be built and reviewed
+    without a printer. Only reachable in mock mode."""
+    if not MOCK_MODE:
+        raise HTTPException(403, "simulation is only available in mock mode")
+    event = str((payload or {}).get("event") or "").strip().lower()
+    if event == "gcode_error":
+        _record_notification("!! [multiACE] " + str(
+            payload.get("msg") or "Simulated error"))
+    elif event == "clear":
+        async with _notifications_lock:
+            _notifications.clear()
+    else:
+        raise HTTPException(400, f"unknown event: {event}")
+    return {"ok": True, "event": event}
+
+@app.get("/api/debug/sample-gcode")
+async def debug_sample_gcode() -> FileResponse:
+    """Stream tests/fixtures/sample_4color.gcode so work on anything that
+    takes a g-code file starts from one click instead of finding a file.
+    Gated on MOCK_MODE like /api/debug/simulate: a debug endpoint must not
+    leak into production."""
+    if not MOCK_MODE:
+        raise HTTPException(403, "the sample file is only available in mock mode")
+    p = Path(MOCK_DATA_DIR) / "sample_4color.gcode"
+    if not p.is_file():
+        raise HTTPException(404, f"sample fixture not found: {p}")
+    return FileResponse(p, media_type="text/plain",
+                        filename="sample_4color.gcode")
 
 @app.get("/api/notifications")
 async def list_notifications() -> dict:
@@ -5217,623 +9269,6 @@ async def _plugin_proxy_target(name: str) -> str:
             return f"http://127.0.0.1:{p['port']}"
     raise HTTPException(status_code=404, detail=f"plugin '{name}' not registered")
 
-
-
-# MULTIACE_ENHANCED_127B_COMPAT_V1
-from collections import deque
-
-FAN_MANUAL_OBJECTS = {
-    "fan": None,
-    "fan_generic e1_fan": "e1_fan",
-    "fan_generic e2_fan": "e2_fan",
-    "fan_generic e3_fan": "e3_fan",
-    "fan_generic cavity_fan": "cavity_fan",
-    "fan_generic exhaust_fan": "exhaust_fan",
-    "fan_generic circulation_fan": "circulation_fan",
-}
-
-
-class FanControlRequest(BaseModel):
-    object: str
-    speed: float
-
-
-class TemperatureRequest(BaseModel):
-    object: str
-    target: float
-
-
-@app.get("/api/preflight/moonraker")
-async def preflight_moonraker(filename: str) -> dict:
-    """Analyse an existing G-code file stored in Moonraker's gcodes root."""
-    from urllib.parse import quote
-    import uuid as _uuid
-
-    filename = (filename or "").strip().lstrip("/")
-
-    if not filename or filename in (".", ".."):
-        raise HTTPException(status_code=400, detail="invalid filename")
-
-    if not filename.lower().endswith((".gcode", ".gco", ".g")):
-        raise HTTPException(status_code=400, detail="not a g-code file")
-
-    status = await _query_state_gated()
-    parsed = _parse_state(status)
-
-    if any(th.get("manual")
-           for th in parsed.get("toolheads", []) or []):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Preflight is disabled while a head is set to manual. "
-                "Switch the head back to auto."
-            )
-        )
-
-    _cleanup_preflight_dir()
-    _PREFLIGHT_DIR.mkdir(parents=True, exist_ok=True)
-
-    token = _uuid.uuid4().hex
-    src_path = _PREFLIGHT_DIR / (token + ".gcode")
-
-    url = (
-        f"{MOONRAKER_URL}/server/files/gcodes/"
-        f"{quote(filename, safe='/')}"
-    )
-
-    upload_size = 0
-
-    try:
-        async with httpx.AsyncClient(timeout=600.0) as client:
-            async with client.stream("GET", url) as response:
-                response.raise_for_status()
-
-                with open(src_path, "wb") as out:
-                    async for chunk in response.aiter_bytes():
-                        if not chunk:
-                            continue
-
-                        upload_size += len(chunk)
-
-                        if upload_size > _PREFLIGHT_MAX_SIZE:
-                            raise HTTPException(
-                                status_code=413,
-                                detail=(
-                                    "G-code exceeds the configured "
-                                    "preflight size limit"
-                                )
-                            )
-
-                        out.write(chunk)
-
-    except HTTPException:
-        try:
-            src_path.unlink()
-        except Exception:
-            pass
-        raise
-
-    except httpx.HTTPStatusError as exc:
-        try:
-            src_path.unlink()
-        except Exception:
-            pass
-
-        if exc.response.status_code == 404:
-            raise HTTPException(
-                status_code=404,
-                detail="G-code file not found"
-            )
-
-        raise HTTPException(
-            status_code=502,
-            detail=(
-                f"Moonraker returned HTTP "
-                f"{exc.response.status_code}"
-            )
-        )
-
-    except httpx.HTTPError as exc:
-        try:
-            src_path.unlink()
-        except Exception:
-            pass
-
-        raise HTTPException(
-            status_code=502,
-            detail=f"Moonraker error: {exc}"
-        )
-
-    if upload_size <= 0:
-        try:
-            src_path.unlink()
-        except Exception:
-            pass
-
-        raise HTTPException(
-            status_code=400,
-            detail="empty G-code file"
-        )
-
-    (_PREFLIGHT_DIR / (token + ".name")).write_text(
-        filename,
-        encoding="utf-8"
-    )
-
-    pp = _load_post_processor()
-
-    with open(
-        src_path,
-        "r",
-        encoding="utf-8",
-        errors="replace"
-    ) as f:
-        (
-            slicer_colors,
-            slicer_types,
-            num_aces,
-            _used,
-            plan_proxy,
-            meta,
-        ) = preflight_core.parse_meta(pp, f)
-
-    live_slots = await _live_slots_async()
-
-    if not live_slots:
-        raise HTTPException(
-            status_code=409,
-            detail="no slots are loaded on the printer"
-        )
-
-    head_ctx = await _head_mode_context()
-
-    try:
-        return preflight_core.build_report(
-            pp,
-            slicer_colors=slicer_colors,
-            slicer_types=slicer_types,
-            num_aces=num_aces,
-            plan_proxy=plan_proxy,
-            live_slots=live_slots,
-            head_ctx=head_ctx,
-            token=token,
-            filename=filename,
-            size=upload_size,
-            fuzzy=_PREFLIGHT_FUZZY,
-            meta=meta,
-            allow_processed=True,
-        )
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=str(exc)
-        )
-
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=str(exc)
-        )
-
-
-@app.get("/api/files")
-async def list_gcode_files() -> dict:
-    """List Moonraker gcodes for the existing MultiACE Files page."""
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            r = await client.get(
-                f"{MOONRAKER_URL}/server/files/directory",
-                params={"path": "gcodes"},
-            )
-            r.raise_for_status()
-            result = (r.json().get("result") or {})
-    except httpx.HTTPStatusError as e:
-        detail = e.response.text if e.response is not None else str(e)
-        raise HTTPException(
-            status_code=e.response.status_code if e.response is not None else 502,
-            detail=f"moonraker: {detail}",
-        )
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"moonraker: {e}")
-
-    files = []
-    for item in result.get("files") or []:
-        if not isinstance(item, dict):
-            continue
-
-        name = str(item.get("filename") or "")
-        if not name:
-            continue
-
-        files.append({
-            "name": name,
-            "size": item.get("size", 0),
-            "modified": item.get("modified", 0),
-            "permissions": item.get("permissions"),
-        })
-
-    files.sort(
-        key=lambda x: float(x.get("modified") or 0),
-        reverse=True,
-    )
-
-    return {"files": files}
-
-
-@app.post("/api/temperature")
-async def set_temperature(req: TemperatureRequest) -> dict:
-    obj = str(req.object or "").strip()
-
-    allowed = {
-        "heater_bed",
-        "extruder",
-        "extruder1",
-        "extruder2",
-        "extruder3",
-    }
-
-    if obj not in allowed:
-        raise HTTPException(
-            status_code=400,
-            detail="unknown temperature object",
-        )
-
-    target = float(req.target)
-
-    if target < 0 or target > 350:
-        raise HTTPException(
-            status_code=400,
-            detail="target temperature must be between 0 and 350",
-        )
-
-    script = (
-        "SET_HEATER_TEMPERATURE "
-        f"HEATER={obj} TARGET={target:g}"
-    )
-
-    result = await _mr_post(
-        "/printer/gcode/script",
-        {"script": script},
-        timeout=30.0,
-    )
-
-    return {
-        "ok": True,
-        "object": obj,
-        "target": target,
-        "moonraker": result,
-    }
-
-
-@app.post("/api/fan")
-async def set_fan(req: FanControlRequest) -> dict:
-    """Set a manually controllable fan.
-
-    Standard Klipper `fan` uses M106/M107.
-    fan_generic objects use SET_FAN_SPEED.
-    heater_fan objects are intentionally not accepted.
-    """
-    obj = str(req.object or "").strip()
-
-    if obj not in FAN_MANUAL_OBJECTS:
-        raise HTTPException(
-            status_code=400,
-            detail="fan is not manually controllable",
-        )
-
-
-    try:
-        speed = float(req.speed)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="invalid speed")
-
-    if speed < 0.0 or speed > 1.0:
-        raise HTTPException(
-            status_code=400,
-            detail="speed must be between 0.0 and 1.0",
-        )
-
-    if obj == "fan":
-        pwm = int(round(speed * 255.0))
-        script = f"M106 S{pwm}"
-    else:
-        fan_name = FAN_MANUAL_OBJECTS[obj]
-        script = f"SET_FAN_SPEED FAN={fan_name} SPEED={speed:.4f}"
-
-    try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            r = await client.post(
-                f"{MOONRAKER_URL}/printer/gcode/script",
-                json={"script": script},
-            )
-            r.raise_for_status()
-    except httpx.HTTPStatusError as e:
-        detail = e.response.text if e.response is not None else str(e)
-        raise HTTPException(
-            status_code=e.response.status_code if e.response is not None else 502,
-            detail=f"moonraker: {detail}",
-        )
-    except httpx.HTTPError as e:
-        raise HTTPException(status_code=502, detail=f"moonraker: {e}")
-
-    return {
-        "ok": True,
-        "object": obj,
-        "speed": speed,
-    }
-
-
-class NativePrintStartRequest(BaseModel):
-    filename: str
-
-
-@app.post("/api/print/start")
-async def start_print(req: NativePrintStartRequest) -> dict:
-    """Start an existing Moonraker gcode file without rewrite or re-upload."""
-    filename = Path(str(req.filename or "")).name
-
-    if not filename:
-        raise HTTPException(
-            status_code=400,
-            detail="filename required"
-        )
-
-    if not filename.lower().endswith((".gcode", ".gco", ".g")):
-        raise HTTPException(
-            status_code=400,
-            detail="not a g-code file"
-        )
-
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            r = await client.post(
-                f"{MOONRAKER_URL}/printer/print/start",
-                json={"filename": filename},
-            )
-            r.raise_for_status()
-
-        return {
-            "ok": True,
-            "filename": filename,
-            "moonraker": r.json(),
-        }
-
-    except httpx.HTTPStatusError as e:
-        detail = e.response.text
-        raise HTTPException(
-            status_code=e.response.status_code,
-            detail=f"moonraker: {detail}",
-        )
-
-    except httpx.HTTPError as e:
-        raise HTTPException(
-            status_code=502,
-            detail=f"moonraker: {e}"
-        )
-
-
-async def _native_print_control(action: str) -> dict:
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            r = await client.post(
-                f"{MOONRAKER_URL}/printer/print/{action}"
-            )
-            r.raise_for_status()
-
-        try:
-            payload = r.json()
-        except Exception:
-            payload = {}
-
-        return {
-            "ok": True,
-            "action": action,
-            "moonraker": payload,
-        }
-
-    except httpx.HTTPStatusError as e:
-        detail = e.response.text
-        raise HTTPException(
-            status_code=e.response.status_code,
-            detail=f"moonraker: {detail}",
-        )
-
-    except httpx.HTTPError as e:
-        raise HTTPException(
-            status_code=502,
-            detail=f"moonraker: {e}"
-        )
-
-
-@app.post("/api/print/pause")
-async def pause_print() -> dict:
-    return await _native_print_control("pause")
-
-
-@app.post("/api/print/resume")
-async def resume_print() -> dict:
-    return await _native_print_control("resume")
-
-
-@app.post("/api/print/cancel")
-async def cancel_print() -> dict:
-    return await _native_print_control("cancel")
-
-
-_console_lines: deque = deque(maxlen=2000)
-
-
-@app.get("/api/console")
-async def get_console(limit: int = 1000) -> dict:
-    limit = max(1, min(int(limit), 2000))
-    return {
-        "lines": list(_console_lines)[-limit:]
-    }
-
-
-@app.delete("/api/console")
-async def clear_console() -> dict:
-    _console_lines.clear()
-    return {"ok": True}
-
-
-_MACHINE_READONLY_FILES = {
-    "ace.py": "/home/lava/klipper/klippy/extras/ace.py",
-    "filament_feed_ace.py": "/home/lava/klipper/klippy/extras/filament_feed_ace.py",
-    "filament_switch_sensor.py": "/home/lava/klipper/klippy/extras/filament_switch_sensor.py",
-    "print_task_config.py": "/home/lava/klipper/klippy/extras/print_task_config.py",
-    "printer.cfg": "/home/lava/printer_data/config/printer.cfg",
-    "fluidd.cfg": "/home/lava/printer_data/config/fluidd.cfg",
-    "left_filament_feed.json":
-        "/home/lava/printer_data/config/snapmaker/left_filament_feed.json",
-    "right_filament_feed.json":
-        "/home/lava/printer_data/config/snapmaker/right_filament_feed.json",
-    "multiace_backend.py": "/home/lava/multiace_web/backend/main.py",
-    "multiace_app.js": "/home/lava/multiace_web/frontend/app.js",
-    "multiace_index.html": "/home/lava/multiace_web/frontend/index.html",
-    "multiace_style.css": "/home/lava/multiace_web/frontend/style.css",
-    "S60klipper": "/etc/init.d/S60klipper",
-    "S98multiace-web": "/etc/init.d/S98multiace-web",
-}
-
-
-def _machine_file_meta(path: str) -> dict:
-    import hashlib
-    import os
-
-    try:
-        st = os.stat(path)
-
-        h = hashlib.sha256()
-        with open(path, "rb") as fp:
-            for block in iter(lambda: fp.read(1024 * 1024), b""):
-                h.update(block)
-
-        return {
-            "exists": True,
-            "path": path,
-            "size": st.st_size,
-            "mtime": st.st_mtime,
-            "sha256": h.hexdigest(),
-        }
-
-    except FileNotFoundError:
-        return {
-            "exists": False,
-            "path": path,
-        }
-
-    except Exception as e:
-        return {
-            "exists": False,
-            "path": path,
-            "error": str(e),
-        }
-
-
-@app.get("/api/machine")
-async def machine_readonly_info() -> dict:
-    """Read-only machine / Moonraker / Klipper information."""
-
-    result = {
-        "ok": True,
-        "web_version": VERSION,
-    }
-
-    queries = (
-        ("printer", "/printer/info"),
-        ("moonraker", "/server/info"),
-        ("system", "/machine/system_info"),
-    )
-
-    for key, endpoint in queries:
-        try:
-            result[key] = await _mr_get(endpoint)
-        except Exception as e:
-            result[key] = {
-                "error": str(e),
-            }
-
-    try:
-        result["nozzles"] = await _machine_nozzles()
-    except Exception as e:
-        result["nozzles"] = {"error": str(e)}
-
-    try:
-        result["nozzle_types"] = await _machine_nozzle_types()
-    except Exception as e:
-        result["nozzle_types"] = {"error": str(e)}
-
-    return result
-
-
-@app.get("/api/machine/files")
-async def machine_readonly_files() -> dict:
-    """List approved machine files and their hashes."""
-
-    files = {}
-
-    for key, path in _MACHINE_READONLY_FILES.items():
-        files[key] = _machine_file_meta(path)
-
-    return {
-        "ok": True,
-        "files": files,
-    }
-
-
-@app.get("/api/machine/file")
-async def machine_readonly_file(key: str) -> dict:
-    """Read one approved machine file. Arbitrary paths are not accepted."""
-
-    import os
-
-    path = _MACHINE_READONLY_FILES.get(key)
-
-    if path is None:
-        raise HTTPException(
-            status_code=404,
-            detail="unknown machine file key",
-        )
-
-    if not os.path.isfile(path):
-        raise HTTPException(
-            status_code=404,
-            detail="file not found",
-        )
-
-    try:
-        size = os.path.getsize(path)
-
-        # Avoid accidentally returning huge files through this endpoint.
-        if size > 2 * 1024 * 1024:
-            raise HTTPException(
-                status_code=413,
-                detail="file too large",
-            )
-
-        with open(path, "r", encoding="utf-8", errors="replace") as fp:
-            content = fp.read()
-
-        return {
-            "ok": True,
-            "key": key,
-            "path": path,
-            "size": size,
-            "content": content,
-        }
-
-    except HTTPException:
-        raise
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=str(e),
-        )
-
-# END_MULT IACE_ENHANCED_127B_COMPAT_V1
 @app.api_route(
     "/plugin/{name}/{path:path}",
     methods=["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
@@ -5880,6 +9315,12 @@ async def plugin_api_gcode(req: _PluginGcode) -> dict:
     script = (req.script or "").strip()
     if not script:
         raise HTTPException(status_code=400, detail="empty script")
+
+    # ENHANCED_2_MACRO_PARAMS_V3
+    # Demo mode never contacts Moonraker, even with ?mock=0.
+    if MOCK_MODE:
+        return {"ok": True, "mock": True, "script": script}
+
     try:
         async with httpx.AsyncClient(timeout=30.0) as client:
             r = await client.post(
@@ -5949,7 +9390,68 @@ async def head_ace_set(req: HeadAce) -> dict:
 
 _FIL_DB_CACHE: dict = {}
 
+# Filaments the touchscreen offers that the firmware DB has no row for.
+# Merged into whatever the DB provides (type -> vendor -> subtypes), so the
+# picker matches the display; a row the DB already carries is left alone.
+# The firmware accepts any type string and loads an unknown one at 250 C.
+FILAMENT_DB_EXTRA = {
+    "PLA": {"Generic": ["Silk", "Support"],
+            "Snapmaker": ["Starlight", "Support"]},
+    "TPU": {"Snapmaker": ["95A"]},
+    "PAHT-CF": {"Generic": [], "Snapmaker": []},
+    "PVA": {"Snapmaker": []},
+    "BVOH": {"Generic": []},
+    "EVA": {"Generic": []},
+    "HIPS": {"Generic": []},
+    "PCTG": {"Generic": []},
+    "PE": {"Generic": []},
+    "PE-CF": {"Generic": []},
+    "PHA": {"Generic": []},
+}
+_FIL_DB_MERGED: dict = {}
+
+
+def _with_extra_filaments(db: dict) -> dict:
+    """The DB hierarchy plus FILAMENT_DB_EXTRA. Types, vendors and
+    sub-types are matched case-insensitively and only added when missing;
+    DB order stays, new types go to the end."""
+    out = {t: {v: list(subs or []) for v, subs in (vendors or {}).items()}
+           for t, vendors in db.items()}
+    types = {str(t).strip().upper(): t for t in out}
+    for etype, evendors in FILAMENT_DB_EXTRA.items():
+        t = types.get(etype.upper())
+        if t is None:
+            t = etype
+            out[t] = {"Generic": []}
+            types[etype.upper()] = t
+        vendors = {str(v).strip().lower(): v for v in out[t]}
+        for evendor, esubs in evendors.items():
+            v = vendors.get(evendor.lower())
+            if v is None:
+                v = evendor
+                out[t][v] = []
+            have = {str(x).strip().lower() for x in out[t][v]}
+            for sub in esubs:
+                if sub.lower() not in have:
+                    out[t][v].append(sub)
+    return out
+
+
 def _load_filament_db() -> dict:
+    """The firmware filament DB plus the display-only filaments
+    (FILAMENT_DB_EXTRA). {} when no DB file is readable."""
+    raw = _read_filament_db()
+    if not raw:
+        return raw
+    hit = _FIL_DB_MERGED.get("v")
+    if hit and hit[0] is raw:
+        return hit[1]
+    merged = _with_extra_filaments(raw)
+    _FIL_DB_MERGED["v"] = (raw, merged)
+    return merged
+
+
+def _read_filament_db() -> dict:
     """Parse the Snapmaker firmware filament DB and return the full
     {type: {vendor: [subtype, ...]}} hierarchy (subtypes exclude the implicit
     'generic'; the 'generic' vendor is normalised to 'Generic' to match the
@@ -6052,116 +9554,15 @@ def _load_filament_db() -> dict:
 
 @app.get("/api/materials")
 async def get_materials() -> dict:
-    """ENHANCED_SPOOLMAN_MATERIALS_BRIDGE_V1
-
-    Preserve firmware materials and subtypes. Supplement vendor
-    choices and named colours from the local Spoolman filament DB.
-    Read only; no spool adoption, binding or RFID changes.
-    """
-    import copy
-    import re
-
-    firmware_db = _load_filament_db()
-    if firmware_db:
-        db = copy.deepcopy(firmware_db)
-    else:
-        db = {m: {"Generic": []} for m in DEFAULT_MATERIALS}
-
-    materials = list(db.keys())
-    colors = {}
-
-    try:
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            response = await client.get(
-                "http://127.0.0.1:7912/api/v1/filament"
-            )
-            response.raise_for_status()
-            filaments = response.json()
-
-        if not isinstance(filaments, list):
-            raise ValueError("Unexpected Spoolman filament response")
-
-        for filament in filaments:
-            if not isinstance(filament, dict):
-                continue
-
-            raw_material = str(
-                filament.get("material") or ""
-            ).strip()
-
-            material = next(
-                (
-                    key for key in materials
-                    if key.upper() == raw_material.upper()
-                ),
-                None
-            )
-            if material is None:
-                continue
-
-            vendor_data = filament.get("vendor") or {}
-            vendor = (
-                vendor_data.get("name", "")
-                if isinstance(vendor_data, dict)
-                else str(vendor_data)
-            )
-            vendor = str(vendor).strip()
-
-            name = str(filament.get("name") or "").strip()
-            raw_color = str(
-                filament.get("color_hex") or ""
-            ).strip().lstrip("#")
-
-            if not vendor:
-                continue
-
-            vendors = db.get(material)
-            if not isinstance(vendors, dict):
-                continue
-
-            matched_vendor = next(
-                (
-                    key for key in vendors
-                    if key.casefold() == vendor.casefold()
-                ),
-                vendor
-            )
-
-            # Add the vendor only. Colour names are NOT subtypes.
-            vendors.setdefault(matched_vendor, [])
-
-            if not name or not re.fullmatch(
-                r"[0-9a-fA-F]{6}", raw_color
-            ):
-                continue
-
-            color = "#" + raw_color.lower()
-
-            named = colors.setdefault(
-                material, {}
-            ).setdefault(matched_vendor, {})
-
-            previous = named.get(name)
-
-            if previous is None:
-                named[name] = color
-            elif isinstance(previous, list):
-                if color not in previous:
-                    previous.append(color)
-            elif previous != color:
-                named[name] = [previous, color]
-
-    except Exception:
-        # Spoolman may be temporarily offline during cold boot.
-        # Firmware materials remain available.
-        pass
-
-    return {
-        "materials": materials,
-        "db": db,
-        "colors": colors,
-    }
-
+    """Return the selectable filament materials and the full
+    type -> vendor -> subtypes hierarchy, sourced from the firmware filament
+    DB (filament_parameters.py). Falls back to DEFAULT_MATERIALS if the
+    firmware file can't be read."""
+    db = _load_filament_db()
+    if db:
+        return {"materials": list(db.keys()), "db": db}
+    db = _with_extra_filaments({m: {"Generic": []} for m in DEFAULT_MATERIALS})
+    return {"materials": list(db.keys()), "db": db}
 
 @app.websocket("/ws")
 async def ws(websocket: WebSocket) -> None:
@@ -6199,14 +9600,14 @@ async def ws(websocket: WebSocket) -> None:
                 # progress (0003 gate). The dashboard just pauses updates
                 # for the brief homing window; it resumes on the next tick.
                 try:
-                    status = await _query_state()
-                    payload = _parse_state(status)
-                    # ENHANCED_WS_TELEMETRY_V1
-                    try:
-                        payload = await _enhanced_dashboard_telemetry(payload)
-                    except Exception as exc:
-                        import logging
-                        logging.warning("Enhanced WS telemetry: %s", exc)
+                    # Demo websocket follows the same fixture as /api/state.
+                    # Never contact Moonraker from a mock-mode process.
+                    if MOCK_MODE:
+                        payload = dict(_mock_load(MOCK_STATE_FILE, {}) or {})
+                        payload["mock"] = True
+                    else:
+                        status = await _query_state()
+                        payload = _parse_state(status)
                     payload["type"] = "state"
                     payload["ts"] = now
                     await websocket.send_json(payload)
@@ -6229,6 +9630,690 @@ async def ws(websocket: WebSocket) -> None:
     except Exception:
         return
 
+# ---------------------------------------------------------------------------
+# Print history
+# ---------------------------------------------------------------------------
+
+_job_history_mod = None
+
+
+def _require_history():
+    """job_history.py, loaded by path. Next to main.py first (where the
+    installer puts it on the printer, like the post-processor), then
+    <config>/tools, then the checkout's multiace/tools. A missing module
+    answers 503 rather than taking the backend down."""
+    global _job_history_mod
+    if _job_history_mod is None:
+        import importlib.util
+        here = Path(__file__).resolve().parent
+        for cand in (here / "job_history.py",
+                     Path(_CFG_DIR) / "tools" / "job_history.py",
+                     here.parent.parent
+                     / "tools" / "job_history.py"):
+            if not cand.is_file():
+                continue
+            spec = importlib.util.spec_from_file_location(
+                "multiace_job_history", cand)
+            _job_history_mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(_job_history_mod)
+            break
+    if _job_history_mod is None:
+        raise HTTPException(
+            status_code=503,
+            detail="job_history.py is not installed - re-run "
+                   "install_multiace.sh")
+    return _job_history_mod
+
+
+async def _moonraker_history(limit: int) -> list[dict]:
+    try:
+        data = await _mr_get(f"/server/history/list?limit={int(limit)}"
+                             f"&order=desc")
+    except Exception:
+        return []
+    jobs = (data.get("result") or {}).get("jobs") or []
+    return jobs if isinstance(jobs, list) else []
+
+
+@app.get("/api/history")
+async def history_list(request: Request, limit: int = 50) -> dict:
+    """Moonraker's job history joined with multiACE's own records.
+
+    A join, not a copy: Moonraker stays authoritative for duration and
+    result, multiACE's record for the plan, the assignment and the swaps,
+    which Moonraker cannot know."""
+    limit = max(1, min(int(limit or 50), 200))
+    if _mock_enabled(request):
+        mock = _mock_load("mock_history.json") or {}
+        return {"jobs": (mock.get("jobs") or [])[:limit], "mock": True}
+    hist = _require_history()
+    records = hist.load_records(MULTIACE_DATA_DIR, limit=limit)
+    jobs = hist.join_history(await _moonraker_history(limit), records)
+    hist.attach_estimates(jobs, hist.load_estimates(MULTIACE_DATA_DIR))
+    return {"jobs": jobs[:limit]}
+
+
+class _EstimateNote(BaseModel):
+    filename: str
+    total_s: float
+    base_s: float | None = None
+
+
+@app.post("/api/history/estimate")
+async def history_note_estimate(request: Request, req: _EstimateNote) -> dict:
+    """Remember the estimate a file is being sent (or queued) with, so
+    History can show it next to the real duration once the print ends.
+    Best effort: the browser ignores a failure here."""
+    if _mock_enabled(request):
+        return {"ok": True, "mock": True}
+    entry = _require_history().record_estimate(
+        MULTIACE_DATA_DIR, req.filename, req.total_s, req.base_s)
+    return {"ok": entry is not None}
+
+
+class _ReprintRequest(BaseModel):
+    filename: str
+
+
+@app.post("/api/history/reprint")
+async def history_reprint(request: Request, req: _ReprintRequest) -> dict:
+    """Print a history job's file again, exactly as it already sits on the
+    printer: no preflight, no rewrite. The swap macros baked in from its
+    first run still apply; a loadout that has moved on since is on the
+    user, the same as a reprint from Fluidd."""
+    filename = (req.filename or "").strip()
+    if not filename:
+        raise HTTPException(status_code=400, detail="filename required")
+    if _mock_enabled(request):
+        return {"ok": True, "filename": filename, "mock": True}
+    try:
+        await _start_print_file(filename)
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code,
+                            detail=f"moonraker: {e.response.text}")
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"moonraker: {e}")
+    return {"ok": True, "filename": filename}
+
+
+# Thumbnail of a gcode file as Moonraker's metadata scan found it. One
+# endpoint for every list that shows a file (History, Favorites, Queue), so
+# the browser never has to reach Moonraker itself.
+THUMB_WANT_PX = 96
+_THUMB_TYPES = {".png": "image/png", ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg"}
+
+
+def _pick_thumbnail(thumbs: list) -> dict | None:
+    """The smallest image that still fills THUMB_WANT_PX, else the largest."""
+    usable = [t for t in thumbs or []
+              if isinstance(t, dict) and t.get("relative_path")
+              and os.path.splitext(str(t["relative_path"]))[1].lower()
+              in _THUMB_TYPES]
+    if not usable:
+        return None
+    big = [t for t in usable if (t.get("width") or 0) >= THUMB_WANT_PX]
+    if big:
+        return min(big, key=lambda t: t.get("width") or 0)
+    return max(usable, key=lambda t: t.get("width") or 0)
+
+
+@app.get("/api/thumbnail")
+async def file_thumbnail(request: Request, path: str) -> Response:
+    """The preview image of `path` (relative to the gcodes root)."""
+    parts = [x for x in (path or "").replace("\\", "/").split("/") if x]
+    if not parts or any(x in (".", "..") for x in parts):
+        raise HTTPException(status_code=400, detail="bad path")
+    if _mock_enabled(request):
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="96" '
+               'height="96"><rect width="96" height="96" fill="#3a6ea5"/>'
+               '<circle cx="48" cy="48" r="26" fill="#e8b44c"/></svg>')
+        return Response(content=svg, media_type="image/svg+xml",
+                        headers={"Cache-Control": "no-store"})
+    rel = "/".join(parts)
+    try:
+        meta = await _mr_get("/server/files/metadata?filename="
+                             + urllib.parse.quote(rel, safe="/"))
+    except httpx.HTTPError:
+        raise HTTPException(status_code=404, detail="no metadata")
+    thumb = _pick_thumbnail(((meta.get("result") or {}).get("thumbnails")))
+    if thumb is None:
+        raise HTTPException(status_code=404, detail="no thumbnail")
+    # relative_path is relative to the folder of the gcode file.
+    img_rel = "/".join(parts[:-1] + [x for x in
+                                    str(thumb["relative_path"]).split("/")
+                                    if x and x != ".."])
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await client.get(f"{MOONRAKER_URL}/server/files/gcodes/"
+                                 + urllib.parse.quote(img_rel, safe="/"))
+            r.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(status_code=404, detail="no thumbnail")
+    ext = os.path.splitext(img_rel)[1].lower()
+    return Response(content=r.content, media_type=_THUMB_TYPES[ext],
+                    headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/api/history/stats/swaps")
+async def history_swap_stats(request: Request) -> dict:
+    """Measured swap time per kind (median, min, max, sample count)."""
+    hist = _require_history()
+    if _mock_enabled(request):
+        mock = _mock_load("mock_history.json") or {}
+        records = [r["multiace"] for r in mock.get("jobs") or []
+                   if r.get("multiace")]
+    else:
+        records = hist.load_records(MULTIACE_DATA_DIR)
+    return {"stats": hist.aggregate_swap_stats(records),
+            "min_samples": hist.MIN_CALIBRATION_SAMPLES}
+
+
+_mock_favorites: list = []
+
+
+class _FavoriteRequest(BaseModel):
+    key: str
+    on: bool
+    filename: str | None = None
+    start_time: float | None = None
+
+
+@app.get("/api/history/favorites")
+async def history_favorites(request: Request) -> dict:
+    """The starred prints, newest star first. Kept on the printer, so a star
+    set on one device shows on every other."""
+    if _mock_enabled(request):
+        return {"favorites": list(_mock_favorites), "mock": True}
+    return {"favorites": _require_history().load_favorites(MULTIACE_DATA_DIR)}
+
+
+@app.post("/api/history/favorites")
+async def history_favorite_toggle(request: Request,
+                                  req: _FavoriteRequest) -> dict:
+    key = (req.key or "").strip()
+    if not (key.startswith("mr:") or key.startswith("ma:")) or len(key) < 4:
+        raise HTTPException(status_code=400, detail="invalid favorite key")
+    if _mock_enabled(request):
+        _mock_favorites[:] = [f for f in _mock_favorites if f["key"] != key]
+        if req.on:
+            _mock_favorites.insert(0, {"key": key,
+                                       "filename": req.filename or "",
+                                       "start_time": req.start_time,
+                                       "ts": time.time()})
+        return {"favorites": list(_mock_favorites), "mock": True}
+    favs = _require_history().toggle_favorite(
+        MULTIACE_DATA_DIR, key, req.on, req.filename, req.start_time)
+    return {"favorites": favs}
+# ---------------------------------------------------------------------------
+# Print queue
+#
+# Files that preflight already rewrote for the loadout of the moment, parked
+# on the printer and started later. Not a job queue: launching one starts
+# that single file. Moonraker's own job queue is not used; it knows nothing
+# about the loadout the file was prepared for. See job_history.py.
+# ---------------------------------------------------------------------------
+
+_QUEUE_DIR = "multiace_queue"
+_mock_queue: list = []
+
+
+class _QueueAdd(BaseModel):
+    filename: str
+    path: str
+    mode: str
+    # [ace, slot] pairs the rewritten file swaps in (the ACE= / SLOT= of its
+    # swap lines). None snapshots every identified slot.
+    used_slots: list[list[int]] | None = None
+    # The preflight's estimate and swap count for this file, so the Queue tab
+    # can show them without the file being opened (see _queue_snapshot).
+    estimate: Any = None
+    swaps: Any = None
+    # Grams the file takes from each target, see _queue_need.
+    need: Any = None
+    # Id of the entry this one replaces (Reassign), see _queue_replace.
+    replaces: str | None = None
+
+
+# The slicer export each entry came from, gzip-compressed, so Reassign can
+# reopen the preflight on it (the rewritten file cannot be turned back: the
+# rewrite drops and remaps lines). One file per entry id under the data
+# directory, removed with the entry. g-code packs to roughly 10-20 %.
+_QUEUE_ORIG_DIR = "queue_originals"
+_QUEUE_ORIG_MAX = 400 * 1024 * 1024      # compressed bytes accepted per entry
+_QUEUE_ORIG_HEADROOM = 200 * 1024 * 1024  # free space kept on top of the write
+_QUEUE_ID_RE = re.compile(r"[0-9a-f]{12}")
+
+
+def _queue_orig_path(queue_id: str) -> str | None:
+    if not _QUEUE_ID_RE.fullmatch(queue_id or ""):
+        return None
+    return os.path.join(MULTIACE_DATA_DIR, _QUEUE_ORIG_DIR,
+                        queue_id + ".gcode.gz")
+
+
+def _queue_orig_drop(queue_id: str) -> None:
+    p = _queue_orig_path(queue_id)
+    if p:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+
+def _queue_orig_room(size: int) -> bool:
+    d = os.path.join(MULTIACE_DATA_DIR, _QUEUE_ORIG_DIR)
+    try:
+        os.makedirs(d, exist_ok=True)
+        return shutil.disk_usage(d).free >= size + _QUEUE_ORIG_HEADROOM
+    except OSError:
+        return False
+
+
+def _queue_orig_store_file(queue_id: str, src) -> bool:
+    """Compress a source file on disk into the entry's original (the
+    printer-side preflight path). False when it does not fit or fails; the
+    entry then just has no Reassign."""
+    import gzip
+    dst = _queue_orig_path(queue_id)
+    if not dst:
+        return False
+    try:
+        if not _queue_orig_room(os.path.getsize(src) // 4):
+            return False
+        tmp = dst + ".tmp"
+        with open(src, "rb") as fi, gzip.open(tmp, "wb", compresslevel=6) as fo:
+            shutil.copyfileobj(fi, fo, 1024 * 1024)
+        os.replace(tmp, dst)
+        return True
+    except OSError:
+        _queue_orig_drop(queue_id)
+        return False
+
+
+def _queue_snapshot(estimate, swaps) -> dict | None:
+    """What the preflight said about a file when it was queued: the
+    estimated total and base seconds and the swap count. Sanitised, since it
+    comes from the browser; None when there is nothing usable (an older
+    client, or a file the model could not estimate)."""
+    out: dict = {}
+    if isinstance(estimate, dict):
+        for k in ("total_s", "base_s"):
+            v = estimate.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool)                     and 0 < v < 10_000_000:
+                out[k] = round(float(v), 1)
+    if "total_s" not in out:
+        out.pop("base_s", None)
+    if isinstance(swaps, int) and not isinstance(swaps, bool)             and 0 <= swaps < 100_000:
+        out["swaps"] = swaps
+    return out or None
+
+
+_QUEUE_NEED_KEY = re.compile(r"slot-\d+-\d+|feeder-\d+")
+
+
+def _queue_need(need) -> dict | None:
+    """The grams a queued file takes from each spool target, keyed like the
+    preflight targets ("slot-A-S", "feeder-N"). Sanitised, since it comes
+    from the browser or a slicer plugin; None when there is nothing usable
+    (an older client). Entries without it are not checked at launch."""
+    if not isinstance(need, dict):
+        return None
+    out: dict = {}
+    for k, v in need.items():
+        if len(out) >= 64:
+            break
+        if (isinstance(k, str) and _QUEUE_NEED_KEY.fullmatch(k)
+                and isinstance(v, (int, float)) and not isinstance(v, bool)
+                and 0 < v < 100_000):
+            out[k] = round(float(v), 1)
+    return out or None
+
+
+def _queue_short(need, grams) -> list[dict]:
+    """The targets whose bound spool holds less than the file needs.
+    `grams` is {target: remaining grams} (_spool_target_grams); a target
+    without a known weight is not checked, like the preflight's own check."""
+    out: list[dict] = []
+    if not isinstance(need, dict) or not grams:
+        return out
+    for tid, n in need.items():
+        has = grams.get(tid)
+        try:
+            n = float(n)
+        except (TypeError, ValueError):
+            continue
+        if has is not None and n > has:
+            out.append({"target": tid, "need_g": round(n, 1),
+                        "has_g": round(has, 1)})
+    return out
+
+
+async def _spool_grams_async() -> dict | None:
+    """{target: remaining grams} of the bound spools now, or None when the
+    printer cannot be read (the caller then does not block anything)."""
+    try:
+        return _spool_target_grams(_parse_state(await _query_state_gated()))
+    except Exception:
+        return None
+
+
+def _queue_path_ok(path: str) -> bool:
+    return (path.startswith(_QUEUE_DIR + "/") and ".." not in path
+            and "\\" not in path and len(path) > len(_QUEUE_DIR) + 1)
+
+
+def _queue_entry(filename: str, path: str, mode: str,
+                 used_slots: list[list[int]] | None, live: list[dict],
+                 snapshot: dict | None = None,
+                 need: dict | None = None) -> dict:
+    """A queue record with the identity of the slots the file uses."""
+    if used_slots is None:
+        used = list(live)
+    else:
+        want = {(int(p[0]), int(p[1])) for p in used_slots if len(p) == 2}
+        used = [s for s in live if (s["ace"], s["slot"]) in want]
+    entry = {"id": uuid.uuid4().hex[:12], "filename": filename, "path": path,
+             "mode": mode, "ts": time.time(),
+             "slots": [{k: s[k] for k in ("ace", "slot", "material", "color")}
+                       for s in used]}
+    if snapshot:
+        entry["estimate"] = snapshot
+    if need:
+        entry["need"] = need
+    return entry
+
+
+async def _queue_enqueue(filename: str, path: str, mode: str,
+                         used_slots: list[list[int]] | None,
+                         snapshot: dict | None = None,
+                         replaces: str | None = None,
+                         original_src=None,
+                         need: dict | None = None) -> dict:
+    entry = _queue_entry(filename, path, mode, used_slots,
+                         await _live_slots_async(), snapshot, need)
+    if not _require_history().add_queue_entry(MULTIACE_DATA_DIR, entry):
+        await _queue_delete_file(path)
+        raise HTTPException(status_code=409,
+                            detail="queue is full or could not be saved")
+    if original_src is not None:
+        await asyncio.to_thread(_queue_orig_store_file, entry["id"],
+                                original_src)
+    if replaces:
+        await _queue_replace(replaces, entry["id"])
+    return entry
+
+
+async def _queue_replace(old_id: str, new_id: str) -> None:
+    """Reassign: the new entry is in, so the one it replaces goes, with its
+    staged file and stored original. Only after the add succeeded, so a
+    failed re-queue never loses the old entry."""
+    if not old_id or old_id == new_id:
+        return
+    gone = _require_history().remove_queue_entry(MULTIACE_DATA_DIR, old_id)
+    if gone is not None:
+        await _queue_delete_file(gone.get("path") or "")
+    _queue_orig_drop(old_id)
+
+
+async def _queue_delete_file(path: str) -> None:
+    """Best effort: a file that is already gone is not an error."""
+    if not _queue_path_ok(path):
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.delete(f"{MOONRAKER_URL}/server/files/gcodes/{path}")
+    except httpx.HTTPError:
+        pass
+
+
+async def _queue_with_changes(entries: list[dict]) -> list[dict]:
+    """Each entry with the slots that no longer match (None when the
+    printer cannot be read, so the UI shows 'unknown' rather than 'ok')."""
+    hist = _require_history()
+    try:
+        live = await _live_slots_async()
+    except Exception:
+        live = None
+
+    # Only read the spools when some entry carries a need; None (printer
+    # unreadable) leaves "short" null so nothing is flagged on a guess.
+    grams = (await _spool_grams_async()
+             if any(e.get("need") for e in entries) else None)
+
+    def has_original(e) -> bool:
+        p = _queue_orig_path(str(e.get("id") or ""))
+        return bool(p) and os.path.isfile(p)
+
+    return [{**e, "has_original": has_original(e),
+             "changes": (None if live is None
+                         else hist.loadout_changes(e.get("slots"), live)),
+             "short": (_queue_short(e.get("need"), grams)
+                       if e.get("need") and grams is not None else None)}
+            for e in entries]
+
+
+@app.get("/api/queue")
+async def queue_list(request: Request) -> dict:
+    if _mock_enabled(request):
+        return {"queue": await _queue_with_changes(list(_mock_queue)),
+                "mock": True}
+    entries = _require_history().load_queue(MULTIACE_DATA_DIR)
+    _queue_orig_sweep({str(e.get("id")) for e in entries})
+    return {"queue": await _queue_with_changes(entries)}
+
+
+def _queue_orig_sweep(live_ids: set) -> None:
+    """Originals whose entry is gone (a crash between the two removals, or
+    an entry dropped by hand) would otherwise sit in the data folder
+    forever."""
+    d = os.path.join(MULTIACE_DATA_DIR, _QUEUE_ORIG_DIR)
+    try:
+        names = os.listdir(d)
+    except OSError:
+        return
+    for n in names:
+        qid = n.split(".", 1)[0]
+        if qid not in live_ids and (n.endswith(".gcode.gz")
+                                    or n.endswith(".tmp")):
+            try:
+                os.remove(os.path.join(d, n))
+            except OSError:
+                pass
+
+
+@app.post("/api/queue")
+async def queue_add(request: Request, req: _QueueAdd) -> dict:
+    """Register a file the browser already uploaded to the queue folder
+    (the in-browser rewrite path); the server path stages its own."""
+    if req.mode not in ("slicer", "optimize", "layer", "head"):
+        raise HTTPException(status_code=400, detail="invalid mode")
+    if not _queue_path_ok(req.path):
+        raise HTTPException(status_code=400, detail="invalid queue path")
+    if _mock_enabled(request):
+        entry = _queue_entry(req.filename, req.path, req.mode, req.used_slots,
+                             await _live_slots_async(),
+                             _queue_snapshot(req.estimate, req.swaps),
+                             _queue_need(req.need))
+        _mock_queue.append(entry)
+        if req.replaces:
+            _mock_queue[:] = [e for e in _mock_queue
+                              if e["id"] != req.replaces]
+        return {"ok": True, "entry": entry, "mock": True}
+    entry = await _queue_enqueue(req.filename, req.path, req.mode,
+                                 req.used_slots,
+                                 _queue_snapshot(req.estimate, req.swaps),
+                                 replaces=req.replaces,
+                                 **({"need": need} if (need := _queue_need(req.need)) else {}))
+    return {"ok": True, "entry": entry}
+
+
+@app.put("/api/queue/{queue_id}/original")
+async def queue_original_put(request: Request, queue_id: str) -> dict:
+    """Keep the slicer export an entry was made from (gzip, sent by the
+    browser) so Reassign can reopen it. Streamed to disk; refused when it is
+    too big or the printer's storage is short. The entry stays usable
+    without it."""
+    dst = _queue_orig_path(queue_id)
+    if not dst:
+        raise HTTPException(status_code=400, detail="invalid queue id")
+    if _mock_enabled(request):
+        entries = list(_mock_queue)
+    else:
+        entries = _require_history().load_queue(MULTIACE_DATA_DIR)
+    if not any(e.get("id") == queue_id for e in entries):
+        raise HTTPException(status_code=404, detail="queue entry not found")
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        declared = 0
+    if declared > _QUEUE_ORIG_MAX:
+        raise HTTPException(status_code=413, detail="original too large")
+    if not _queue_orig_room(declared):
+        raise HTTPException(status_code=507, detail="not enough free space")
+    tmp = dst + ".tmp"
+    size = 0
+    head = b""
+    try:
+        with open(tmp, "wb") as fh:
+            async for chunk in request.stream():
+                if len(head) < 2:
+                    head = (head + chunk)[:2]
+                size += len(chunk)
+                if size > _QUEUE_ORIG_MAX:
+                    raise HTTPException(status_code=413,
+                                        detail="original too large")
+                # Off the event loop: a large original on a slow eMMC would
+                # otherwise hold up every other request while it is written.
+                await asyncio.to_thread(fh.write, chunk)
+        if size == 0 or head != b"\x1f\x8b":
+            raise HTTPException(status_code=400, detail="expected gzip data")
+        os.replace(tmp, dst)
+    except HTTPException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    except OSError as e:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise HTTPException(status_code=507, detail=f"could not store: {e}")
+    return {"ok": True, "size": size}
+
+
+@app.get("/api/queue/{queue_id}/original")
+async def queue_original_get(queue_id: str):
+    p = _queue_orig_path(queue_id)
+    if not p or not os.path.isfile(p):
+        raise HTTPException(status_code=404, detail="no original kept")
+    return FileResponse(p, media_type="application/gzip")
+
+
+class _QueueLaunch(BaseModel):
+    # Start although a spool holds less than the file needs (the user
+    # confirmed the low-filament warning).
+    force: bool = False
+
+
+@app.post("/api/queue/{queue_id}/launch")
+async def queue_launch(request: Request, queue_id: str,
+                       req: _QueueLaunch | None = None) -> dict:
+    """Start one staged file, after checking again that the spools in the
+    slots it uses are still the ones it was prepared for. A mismatch is a
+    409 listing the slots; the entry stays so the user can fix the slot or
+    prepare the file again. A spool with less filament left than the file
+    needs is a 409 with kind "short" and the list, unless force is set;
+    entries queued without a need are not checked."""
+    hist = _require_history()
+    mock = _mock_enabled(request)
+    entries = list(_mock_queue) if mock else hist.load_queue(MULTIACE_DATA_DIR)
+    entry = next((e for e in entries if e.get("id") == queue_id), None)
+    if entry is None:
+        raise HTTPException(status_code=404, detail="queue entry not found")
+    changes = hist.loadout_changes(entry.get("slots"),
+                                   await _live_slots_async())
+    if changes:
+        raise HTTPException(status_code=409, detail={
+            "message": "loadout changed since this file was prepared",
+            "changes": changes})
+    if entry.get("need") and not (req and req.force):
+        short = _queue_short(entry["need"], await _spool_grams_async())
+        if short:
+            raise HTTPException(status_code=409, detail={
+                "kind": "short",
+                "message": "a spool holds less filament than this file needs",
+                "short": short, "changes": []})
+    if mock:
+        _mock_queue[:] = [e for e in _mock_queue if e["id"] != queue_id]
+        return {"ok": True, "filename": entry["filename"], "mock": True}
+    try:
+        ps = ((await _mr_get("/printer/objects/query?print_stats"))
+              .get("result", {}).get("status", {}).get("print_stats", {}))
+        if ps.get("state") in ("printing", "paused"):
+            raise HTTPException(status_code=409, detail={
+                "message": "a print is already running", "changes": []})
+        await _start_print_file(entry["path"])
+    except httpx.HTTPStatusError as e:
+        raise HTTPException(status_code=e.response.status_code,
+                            detail=f"moonraker: {e.response.text}")
+    except httpx.HTTPError as e:
+        raise HTTPException(status_code=502, detail=f"moonraker: {e}")
+    hist.remove_queue_entry(MULTIACE_DATA_DIR, queue_id)
+    _queue_orig_drop(queue_id)
+    return {"ok": True, "filename": entry["filename"]}
+
+
+@app.delete("/api/queue/{queue_id}")
+async def queue_remove(request: Request, queue_id: str) -> dict:
+    if _mock_enabled(request):
+        _mock_queue[:] = [e for e in _mock_queue if e["id"] != queue_id]
+        return {"ok": True, "mock": True}
+    gone = _require_history().remove_queue_entry(MULTIACE_DATA_DIR, queue_id)
+    if gone is None:
+        raise HTTPException(status_code=404, detail="queue entry not found")
+    await _queue_delete_file(gone.get("path") or "")
+    _queue_orig_drop(queue_id)
+    return {"ok": True}
+
+
+@app.get("/api/history/{job_id}")
+async def history_detail(job_id: str, request: Request) -> dict:
+    if _mock_enabled(request):
+        mock = _mock_load("mock_history.json") or {}
+        for row in mock.get("jobs") or []:
+            if row.get("id") == job_id:
+                return row
+        raise HTTPException(status_code=404, detail="job not found")
+    hist = _require_history()
+    for rec in hist.load_records(MULTIACE_DATA_DIR):
+        if rec.get("id") == job_id:
+            return {"multiace": rec, "accuracy": hist.estimate_accuracy(rec)}
+    raise HTTPException(status_code=404, detail="job not found")
+
+
+@app.delete("/api/history/{job_id}")
+async def history_delete(job_id: str) -> dict:
+    if not _DEBUG_FLAG_PATH.exists():
+        raise HTTPException(status_code=403,
+                            detail="enable persistent updates (debug mode) "
+                                   "to edit the history")
+    if not _require_history().delete_record(MULTIACE_DATA_DIR, job_id):
+        raise HTTPException(status_code=404, detail="job not found")
+    return {"ok": True, "deleted": job_id}
+
+
+@app.post("/api/history/clear")
+async def history_clear() -> dict:
+    if not _DEBUG_FLAG_PATH.exists():
+        raise HTTPException(status_code=403,
+                            detail="enable persistent updates (debug mode) "
+                                   "to clear the history")
+    return {"ok": _require_history().clear_records(MULTIACE_DATA_DIR)}
+
+
 # The app shell carries no Cache-Control of its own - StaticFiles sends only
 # ETag/Last-Modified - so browsers fall back to HEURISTIC freshness and may
 # reuse a stored copy for hours without ever asking. That bit the Fluidd
@@ -6240,357 +10325,118 @@ async def ws(websocket: WebSocket) -> None:
 # and only while it was open).
 # no-cache is NOT no-store: the copy stays in the cache, the browser just
 # asks before using it, and with the ETag StaticFiles already sends that is
-# a 304 with no body - unnoticeable on a LAN. Deliberately only the shell:
-# the vendored Vue bundle and the icons change with a release, and it was
-# the stale shell that hid them.
-_SHELL_PATHS = {"/", "/index.html", "/app.js", "/style.css", "/style-new.css"}
+# a 304 with no body - unnoticeable on a LAN. The shell and the assets
+# index.html loads; icons and manifest keep StaticFiles' defaults.
+_SHELL_PATHS = {"/", "/index.html", "/app.js", "/style.css", "/style-new.css",
+                "/vendor/vue.global.prod.js", "/preflight_pyodide_worker.js",
+                "/gcode_preview.js", "/gcode_preview_worker.js"}
+
+# Assets index.html loads with a content-hash query (?v=<md5>). A cache
+# entry stored before no-cache existed is heuristically fresh and never
+# revalidated, and the managed package extracts every file with mtime 0
+# (StaticFiles' ETag is then the size alone) - a new URL per content is
+# the only key no old entry can hit.
+_SHELL_ASSETS = ("app.js", "vendor/vue.global.prod.js", "style.css",
+                 "style-new.css", "preflight_pyodide_worker.js",
+                 "gcode_preview.js", "gcode_preview_worker.js")
+_SHELL_REF_RE = re.compile(
+    r'\b(src|href)="(app\.js|vendor/vue\.global\.prod\.js|style\.css|'
+    r'style-new\.css|gcode_preview\.js)"')
+_asset_hash_cache: dict = {}
+_shell_html_cache: dict = {}
+
+
+def _stat_key(path: str):
+    """Change key of a file: ctime is set on every write or replace and
+    cannot be forged by tar, so it holds even with mtime 0."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+
+
+def _asset_hash(rel: str) -> str:
+    """Short md5 of a frontend file's content, '' when it is missing."""
+    path = os.path.join(FRONTEND_DIR, rel)
+    key = _stat_key(path)
+    if key is None:
+        return ""
+    hit = _asset_hash_cache.get(rel)
+    if hit and hit[0] == key:
+        return hit[1]
+    try:
+        with open(path, "rb") as f:
+            digest = hashlib.md5(f.read()).hexdigest()[:10]
+    except OSError:
+        return ""
+    _asset_hash_cache[rel] = (key, digest)
+    return digest
+
+
+def _render_shell() -> str | None:
+    """index.html with every asset reference carrying its content hash, and
+    the worker's hash for app.js (window.MA_ASSET_V). None when missing."""
+    path = os.path.join(FRONTEND_DIR, "index.html")
+    key = _stat_key(path)
+    if key is None:
+        return None
+    hashes = {rel: _asset_hash(rel) for rel in _SHELL_ASSETS}
+    ckey = (key, tuple(sorted(hashes.items())))
+    if _shell_html_cache.get("key") == ckey:
+        return _shell_html_cache["html"]
+    try:
+        with open(path, encoding="utf-8") as f:
+            html = f.read()
+    except OSError:
+        return None
+
+    def _ref(m):
+        h = hashes.get(m.group(2))
+        return f'{m.group(1)}="{m.group(2)}?v={h}"' if h else m.group(0)
+
+    html = _SHELL_REF_RE.sub(_ref, html)
+    inject = ("<script>window.MA_ASSET_V = "
+              + json.dumps({"worker": hashes.get(
+                  "preflight_pyodide_worker.js", ""),
+                  "gpreview": hashes.get("gcode_preview_worker.js", "")})
+              + ";</script>\n")
+    html = html.replace("</head>", inject + "</head>", 1)
+    _shell_html_cache.update(key=ckey, html=html)
+    return html
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+@app.api_route("/index.html", methods=["GET", "HEAD"], include_in_schema=False)
+async def _app_shell(request: Request):
+    html = _render_shell()
+    if html is None:
+        raise HTTPException(404, "index.html not found")
+    etag = '"%s"' % hashlib.md5(html.encode("utf-8")).hexdigest()[:16]
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=html, media_type="text/html; charset=utf-8",
+                    headers=headers)
+
 
 @app.middleware("http")
 async def _shell_revalidate(request: Request, call_next):
     response = await call_next(request)
-    if request.url.path in _SHELL_PATHS:
-        response.headers["Cache-Control"] = "no-cache"
+    path = request.url.path
+    if path in _SHELL_PATHS:
+        v = request.query_params.get("v")
+        # A URL carrying the CURRENT content hash never changes meaning:
+        # cache it for good, no 304 round trips. Anything else revalidates.
+        rel = path.lstrip("/")
+        if (v and rel in _SHELL_ASSETS
+                and response.status_code in (200, 304)
+                and v == _asset_hash(rel)):
+            response.headers["Cache-Control"] = (
+                "public, max-age=31536000, immutable")
+        else:
+            response.headers["Cache-Control"] = "no-cache"
     return response
 
 if Path(FRONTEND_DIR).is_dir():
     app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="frontend")
-
-
-
-# ENHANCED_DASHBOARD_TELEMETRY_V1
-async def _enhanced_dashboard_telemetry(data):
-    """Read-only Moonraker telemetry for legacy Enhanced cards."""
-    from urllib.parse import quote
-
-    temperatures = [
-        ("heater_bed", "Bed", "bed"),
-        ("extruder", "E0 Nozzle", "nozzle"),
-        ("extruder1", "E1 Nozzle", "nozzle"),
-        ("extruder2", "E2 Nozzle", "nozzle"),
-        ("extruder3", "E3 Nozzle", "nozzle"),
-        ("temperature_sensor cavity", "Cavity", "chamber"),
-    ]
-
-    fans = [
-        ("fan", "Part Fan", "part"),
-        ("fan_generic e1_fan", "E1 Fan", "part"),
-        ("fan_generic e2_fan", "E2 Fan", "part"),
-        ("fan_generic e3_fan", "E3 Fan", "part"),
-        ("fan_generic cavity_fan", "Cavity Fan", "chamber"),
-        ("fan_generic exhaust_fan", "Exhaust Fan", "chamber"),
-        ("fan_generic circulation_fan", "Circulation Fan", "chamber"),
-        ("heater_fan power_fan", "Power Fan", "automatic"),
-        ("heater_fan e0_nozzle_fan", "E0 Nozzle Fan", "automatic"),
-        ("heater_fan e1_nozzle_fan", "E1 Nozzle Fan", "automatic"),
-        ("heater_fan e2_nozzle_fan", "E2 Nozzle Fan", "automatic"),
-        ("heater_fan e3_nozzle_fan", "E3 Nozzle Fan", "automatic"),
-    ]
-
-    objects = [x[0] for x in temperatures + fans]
-    query = "&".join(quote(obj, safe="") for obj in objects)
-
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        r = await client.get(
-            MOONRAKER_URL.rstrip("/") + "/printer/objects/query?" + query
-        )
-        r.raise_for_status()
-        status = r.json().get("result", {}).get("status", {})
-
-    def number(value):
-        try:
-            return float(value) if value is not None else None
-        except (ValueError, TypeError):
-            return None
-
-    result = dict(data)
-    temp_list = []
-
-    for obj, label, kind in temperatures:
-        s = status.get(obj)
-        if not isinstance(s, dict):
-            continue
-        current = number(s.get("temperature"))
-        target = number(s.get("target"))
-        if current is None and target is None:
-            continue
-        temp_list.append({
-            "object": obj,
-            "label": label,
-            "kind": kind,
-            "temperature": current,
-            "current": current,
-            "temp": current,
-            "value": current,
-            "target": target,
-            "power": number(s.get("power")),
-        })
-
-    fan_list = []
-
-    for obj, label, kind in fans:
-        s = status.get(obj)
-        if not isinstance(s, dict):
-            continue
-        fan_list.append({
-            "object": obj,
-            "name": label,
-            "label": label,
-            "kind": kind,
-            "speed": number(s.get("speed")) or 0.0,
-            "rpm": s.get("rpm"),
-            "controllable": (
-                obj == "fan" or obj.startswith("fan_generic ")
-            ),
-        })
-
-    result["temperatures"] = temp_list
-    result["fans"] = fan_list
-    return result
-# END_ENHANCED_DASHBOARD_TELEMETRY_V1
-
-
-
-# ENHANCED_SPOOLMAN_SLOT_PREVIEW_V1
-# Read-only display enrichment. Never adopts, binds, pushes or syncs.
-# Keep the original telemetry implementation untouched.
-
-_enhanced_telemetry_before_spool_preview = _enhanced_dashboard_telemetry
-
-_enhanced_spool_preview_cache = {
-    "until": 0.0,
-    "rows": [],
-}
-
-_enhanced_spool_preview_lock = asyncio.Lock()
-
-
-async def _enhanced_spool_preview_rows():
-    now = time.monotonic()
-    cache = _enhanced_spool_preview_cache
-
-    if now < cache["until"]:
-        return cache["rows"]
-
-    async with _enhanced_spool_preview_lock:
-        now = time.monotonic()
-
-        if now < cache["until"]:
-            return cache["rows"]
-
-        rows = []
-
-        try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                response = await client.get(
-                    "http://127.0.0.1:7912/api/v1/spool"
-                )
-                response.raise_for_status()
-                result = response.json()
-
-            if isinstance(result, list):
-                rows = result
-
-        except Exception:
-            # Spoolman offline: leave normal Enhanced telemetry working.
-            rows = []
-
-        cache["rows"] = rows
-        cache["until"] = time.monotonic() + 30.0
-        return rows
-
-
-async def _enhanced_dashboard_telemetry(data):
-    result = await _enhanced_telemetry_before_spool_preview(data)
-
-    if not isinstance(result, dict):
-        return result
-
-    if result.get("spool_mode") != "spoolman":
-        return result
-
-    if not result.get("spoolman_auto"):
-        return result
-
-    # This bridge is only for the currently unbound RFID setup.
-    # Do not infer identities over existing explicit bindings.
-    if result.get("spool_binding"):
-        return result
-
-    if str(result.get("spoolman_url") or "").rstrip("/") not in (
-        "http://127.0.0.1:7912",
-        "http://localhost:7912",
-    ):
-        return result
-
-    import re
-
-    rows = await _enhanced_spool_preview_rows()
-
-    if not rows:
-        return result
-
-    def normalized_color(value):
-        value = str(value or "").strip().lower().lstrip("#")
-        return value if re.fullmatch(r"[0-9a-f]{6}", value) else ""
-
-    def normalized_vendor(value):
-        return str(value or "").strip().casefold()
-
-    def safe_weight(value):
-        try:
-            value = float(value)
-            return max(0.0, value)
-        except (ValueError, TypeError):
-            return None
-
-    # Build the candidates only from currently active Spoolman rows.
-    candidates = {}
-    for spool in rows:
-        if not isinstance(spool, dict) or spool.get("archived"):
-            continue
-
-        fil = spool.get("filament") or {}
-        if not isinstance(fil, dict):
-            continue
-
-        vendor_data = fil.get("vendor") or {}
-        vendor = (
-            vendor_data.get("name", "")
-            if isinstance(vendor_data, dict)
-            else str(vendor_data)
-        )
-
-        material = str(fil.get("material") or "").strip().casefold()
-        color = normalized_color(fil.get("color_hex"))
-        vendor = normalized_vendor(vendor)
-
-        if not material or not vendor or not color:
-            continue
-
-        key = (material, vendor, color)
-        candidates.setdefault(key, []).append(spool)
-
-    # Gather proposed matches first so one spool cannot appear in
-    # two different physical slots.
-    proposals = []
-    used_ids = {}
-
-    for ace in result.get("aces", []):
-        if not isinstance(ace, dict):
-            continue
-
-        for slot in ace.get("slots", []):
-            if not isinstance(slot, dict):
-                continue
-
-            if slot.get("state") != "ready":
-                continue
-
-            # ENHANCED_SPOOLMAN_OVERRIDE_PREVIEW_V2
-            # RFID and verified manual overrides: display only.
-            source = slot.get("source")
-
-            if source not in ("rfid", "override"):
-                continue
-
-            if source == "override":
-                raw = slot.get("rfid_data")
-
-                if not isinstance(raw, dict):
-                    continue
-
-                raw_key = (
-                    str(raw.get("material") or "")
-                    .split("|", 1)[0].strip().casefold(),
-                    normalized_vendor(
-                        raw.get("brand") or raw.get("sku")
-                    ),
-                    normalized_color(raw.get("color")),
-                )
-
-                displayed_key = (
-                    str(slot.get("material") or "")
-                    .split("|", 1)[0].strip().casefold(),
-                    normalized_vendor(
-                        slot.get("brand") or slot.get("sku")
-                    ),
-                    normalized_color(slot.get("color")),
-                )
-
-                # An override must agree with the actual RFID data.
-                if not all(raw_key) or raw_key != displayed_key:
-                    continue
-
-            if not slot.get("rfid"):
-                continue
-
-            if slot.get("spoolman"):
-                continue
-
-            material = (
-                str(slot.get("material") or "")
-                .split("|", 1)[0]
-                .strip()
-                .casefold()
-            )
-
-            vendor = normalized_vendor(
-                slot.get("brand") or slot.get("sku")
-            )
-
-            color = normalized_color(slot.get("color"))
-
-            key = (material, vendor, color)
-            matching = candidates.get(key, [])
-
-            if len(matching) != 1:
-                continue
-
-            spool = matching[0]
-            sid = str(spool.get("id") or "")
-
-            if not sid:
-                continue
-
-            proposals.append((slot, spool, sid))
-            used_ids[sid] = used_ids.get(sid, 0) + 1
-
-    for slot, spool, sid in proposals:
-        # Ambiguous if two ACE slots claim the same Spoolman row.
-        if used_ids[sid] != 1:
-            continue
-
-        fil = spool.get("filament") or {}
-        vendor_obj = fil.get("vendor") or {}
-
-        vendor = (
-            vendor_obj.get("name", "")
-            if isinstance(vendor_obj, dict)
-            else str(vendor_obj)
-        )
-
-        remaining = safe_weight(spool.get("remaining_weight"))
-
-        if remaining is None:
-            continue
-
-        initial = safe_weight(spool.get("initial_weight"))
-
-        if initial is None:
-            initial = safe_weight(fil.get("weight"))
-
-        slot["spoolman"] = {
-            "spool_id": spool.get("id"),
-            "name": str(fil.get("name") or ""),
-            "vendor": str(vendor),
-            "material": str(fil.get("material") or ""),
-            "color": "#" + normalized_color(fil.get("color_hex")),
-            "remaining_weight": remaining,
-            "initial_weight": initial,
-            "match_source": "unique_rfid_metadata",
-            "inferred": True,
-            "read_only": True,
-        }
-
-    return result
-

@@ -146,6 +146,20 @@ html[data-theme="new"] nav button.active {
   background: transparent; color: var(--nt-fg-strong); font-weight: 600;
   box-shadow: inset 0 -2px 0 var(--accent);
 }
+/* Second row: the children of the open tab group. Same underline marker as
+   the top bar, one step smaller. */
+html[data-theme="new"] .subnav {
+  gap: 0; padding: 0 20px; overflow-x: auto;
+  background: var(--bg); border-bottom: 1px solid var(--border);
+}
+html[data-theme="new"] .subnav button {
+  background: transparent; border: 0; border-radius: 0; padding: 10px 16px;
+  font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap;
+}
+html[data-theme="new"] .subnav button:hover { color: var(--fg); }
+html[data-theme="new"] .subnav button.active {
+  color: var(--nt-fg-strong); font-weight: 600; box-shadow: inset 0 -2px 0 var(--accent);
+}
 html[data-theme="new"] header .upload-btn {
   order: 5; margin-left: 0; border: 0; border-left: 1px solid var(--border); border-radius: 0;
   background: var(--accent); color: var(--accent-fg);
@@ -208,6 +222,15 @@ html[data-theme="new"] .th-section-head { background: var(--card); }
 html[data-theme="new"] .ace-grid {
   grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 20px;
 }
+/* Cards in one row stay equally tall, and the slot row takes the extra
+   height (the tiles' text block grows, the Load strip stays at the
+   bottom). A stretched card with a fixed slot row showed the surplus as
+   an empty band under the Load strip. With an open dryer panel the cards
+   are left at their own height instead, so the panel does not stretch the
+   tiles of its neighbours. */
+html[data-theme="new"] .ace-card { display: flex; flex-direction: column; }
+html[data-theme="new"] .ace-card > .slot-row { flex: 1 1 auto; }
+html[data-theme="new"] .ace-grid:has(.dry-panel) { align-items: start; }
 html[data-theme="new"] .ace-grid > .ace-card:only-child { width: min(560px, 100%); }
 html[data-theme="new"] .ace-card {
   padding: 0; border-radius: 0; background: var(--card); border: 1px solid var(--border);
@@ -226,6 +249,10 @@ html[data-theme="new"] .ace-card h2 .ace-name::before {
 }
 html[data-theme="new"] .ace-card.primary h2 .ace-name::before { background: var(--accent); }
 html[data-theme="new"] .ace-card h2 .ace-proto { font-size: 12px; color: var(--muted); margin: 0; }
+html[data-theme="new"] .ace-card h2 .ace-unit-name {
+  flex: 0 1 auto; min-width: 0; max-width: 9em; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap; font-weight: 500;
+}
 html[data-theme="new"] .ace-card h2 .ace-cfw { border-radius: 0; border-color: var(--nt-ctl-hi); }
 html[data-theme="new"] .ace-card h2 small { font-size: 11px; text-transform: none; }
 html[data-theme="new"] .ace-card h2 .ace-status {
@@ -454,6 +481,11 @@ html[data-theme="new"] .toolhead-card .th-ace-row {
   margin: 0; padding: 8px 14px; border-top: 1px solid var(--border); font-size: 12px;
 }
 html[data-theme="new"] .toolhead-card .th-ace-row .th-manual { border: 0; height: auto; }
+/* multi mode: Manual and BG share the switch row, one half each */
+html[data-theme="new"] .toolhead-card:not(.nt-head):has(> .th-bg) {
+  grid-template-areas: "num mat mat gauge" "num meta meta gauge" "num chan chan gauge" "act act act act" "opt opt bg bg";
+}
+html[data-theme="new"] .toolhead-card:not(.nt-head) > .th-bg { grid-area: bg; border-left: 1px solid var(--border); }
 
 /* ---- Snapshot row --------------------------------------------------- */
 html[data-theme="new"] main section > h3 {
@@ -559,6 +591,8 @@ html[data-theme="new"] .toolhead-card.nt-head .toolhead-actions { grid-area: act
     order: 6; flex: 1 1 100%; overflow-x: auto; border-top: 1px solid var(--border);
   }
   html[data-theme="new"] header nav button { padding: 12px 14px; white-space: nowrap; }
+  html[data-theme="new"] .subnav { padding: 0 8px; }
+  html[data-theme="new"] .subnav button { min-height: 44px; padding: 12px 14px; }
   html[data-theme="new"] header .conn { margin-left: 0; min-height: 44px; }
   html[data-theme="new"] header .upload-btn { min-height: 44px; }
   html[data-theme="new"] main { padding: 0 12px 16px; }
@@ -1086,11 +1120,12 @@ html[data-theme="new"] .nt-pc-radio {
 }
 html[data-theme="new"] .nt-plan-card.sel .nt-pc-radio { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--nt-input); background: var(--accent); }
 html[data-theme="new"] .nt-pc-rec { font-size: 11px; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); padding: 0 5px; }
-html[data-theme="new"] .nt-pc-nums { display: flex; gap: 22px; margin-top: auto; }
+html[data-theme="new"] .nt-pc-nums { display: flex; flex-wrap: wrap; gap: 8px 22px; margin-top: auto; }
 html[data-theme="new"] .nt-pc-nums > span { display: flex; flex-direction: column; }
 html[data-theme="new"] .nt-pc-nums b { font-size: 24px; font-weight: 600; line-height: 1.1; }
 html[data-theme="new"] .nt-pc-nums b i { font-style: normal; font-size: 13px; color: var(--muted); margin-left: 2px; font-weight: 400; }
 html[data-theme="new"] .nt-pc-nums small { font-size: 11.5px; color: var(--muted); }
+html[data-theme="new"] .nt-pf-bg { margin: -6px 0 14px; font-size: 12.5px; }
 html[data-theme="new"] .nt-pc-off { font-size: 12.5px; color: var(--nt-warn-fg); }
 /* the selected plan's table */
 html[data-theme="new"] .preflight-plan.nt-pf-off,
@@ -1161,6 +1196,48 @@ html[data-theme="new"] .nt-spools-tab > h2 {
   text-transform: none; letter-spacing: 0; color: var(--fg);
 }
 html[data-theme="new"] .nt-spools-tab > p.muted { font-size: 12.5px; color: var(--muted); max-width: 720px; margin: 0 0 14px; }
+/* ENHANCED_2_SPOOL_CARDS_V1 */
+html[data-theme="new"] .nt-spool-cards { margin: 0 0 18px; }
+html[data-theme="new"] .nt-spool-cards-head h3 {
+  margin: 0 0 2px; font-size: 15px; font-weight: 600; color: var(--fg);
+}
+html[data-theme="new"] .nt-spool-cards-head p { margin: 0 0 10px; }
+html[data-theme="new"] .nt-spool-card-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 10px;
+}
+html[data-theme="new"] .nt-spool-card {
+  display: flex; gap: 11px; padding: 12px;
+  background: var(--card); border: 1px solid var(--border); border-radius: 9px;
+}
+html[data-theme="new"] .nt-spool-swatch {
+  flex: 0 0 34px; height: 34px; border-radius: 6px;
+  border: 1px solid var(--border); background: var(--border);
+}
+html[data-theme="new"] .nt-spool-card-body {
+  display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1;
+}
+html[data-theme="new"] .nt-spool-card-body strong {
+  font-size: 13.5px; overflow: hidden; text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[data-theme="new"] .nt-spool-where {
+  font-size: 11px; font-weight: 600; color: #078da7;
+  text-transform: uppercase; letter-spacing: .04em;
+}
+html[data-theme="new"] .nt-spool-bar {
+  display: block; height: 6px; border-radius: 4px;
+  background: var(--border); overflow: hidden; margin-top: 3px;
+}
+html[data-theme="new"] .nt-spool-bar i {
+  display: block; height: 100%; border-radius: 4px;
+}
+html[data-theme="new"] .nt-spool-grams {
+  font-size: 12px; font-variant-numeric: tabular-nums;
+}
+html[data-theme="new"] .nt-spool-grams em {
+  font-style: normal; color: var(--muted); margin-left: 5px;
+}
 html[data-theme="new"] .nt-spools-tab .spool-toolbar { margin: 0 0 12px; gap: 0; }
 html[data-theme="new"] .nt-spools-tab .spool-query {
   max-width: none; flex: 1 1 auto; height: 44px; border-radius: 0; background: var(--nt-input); border: 1px solid var(--nt-ctl); font-size: 13.5px; padding: 0 14px;
@@ -1376,6 +1453,284 @@ html[data-theme="new"] .nt-config-tab > .config-form > .config-row:has(.spool-pi
 html[data-theme="new"] .nt-config-tab > .config-form > .config-row:has(.spool-picker-row) { justify-content: flex-start; }
 
 
+/* ---- Calibration tab -------------------------------------------------
+   style.css paints this tab with fixed dark colours and rounded cards.
+   Here every surface goes through the design tokens (so the light shade
+   needs no rules of its own) and takes the square, line-drawn look of the
+   other tabs. */
+html[data-theme="new"] .calibration-page h2 {
+  margin: 18px 0 6px; font-size: 22px; font-weight: 600;
+  text-transform: none; letter-spacing: 0; color: var(--fg);
+}
+html[data-theme="new"] .calibration-heading { margin-bottom: 14px; }
+html[data-theme="new"] .calibration-heading p.muted { font-size: 12.5px; color: var(--muted); max-width: 720px; }
+html[data-theme="new"] .calibration-guided { max-width: none; }
+
+/* route header + diagram */
+html[data-theme="new"] .calibration-route-summary {
+  padding: 14px 16px; background: var(--card); border-color: var(--border); border-radius: 0;
+}
+html[data-theme="new"] .calibration-route-summary strong { font-size: 14px; font-weight: 700; color: var(--fg); }
+html[data-theme="new"] .calibration-route-summary small { font-size: 12.5px; color: var(--muted); }
+html[data-theme="new"] .calibration-route-summary > span {
+  padding: 4px 10px; border-radius: 0; font-size: 11.5px; font-weight: 700;
+  color: var(--nt-warn-fg); border-color: var(--nt-warn); background: transparent;
+}
+html[data-theme="new"] .calibration-route-summary > span.ready { color: var(--nt-ok); border-color: var(--nt-ok); }
+html[data-theme="new"] .calibration-route-summary > span.busy { color: var(--accent); border-color: var(--accent); }
+html[data-theme="new"] .calibration-route-summary > span.attention { color: var(--nt-warn-fg); border-color: var(--nt-warn); }
+html[data-theme="new"] .calibration-guided .calibration-route {
+  padding: 18px 16px 22px; background: var(--nt-bg2); border-color: var(--border); border-radius: 0;
+}
+html[data-theme="new"] .calibration-route span {
+  padding: 8px 10px; border-radius: 0; border-color: var(--nt-ctl);
+  background: var(--card); color: var(--muted); font-size: 11.5px;
+}
+html[data-theme="new"] .calibration-route strong { color: var(--fg); font-size: 13px; font-weight: 700; }
+html[data-theme="new"] .calibration-route-tube { height: 2px; border-radius: 0; background: var(--nt-ctl); }
+html[data-theme="new"] .calibration-route-tube small { top: 10px; font-size: 11px; color: var(--nt-label); }
+html[data-theme="new"] .calibration-tip-marker {
+  color: var(--accent-fg); background: var(--accent); border-color: var(--nt-bg2);
+}
+html[data-theme="new"] .calibration-route.paused .calibration-tip-marker {
+  color: var(--nt-on-color); background: var(--nt-warn-hi);
+}
+html[data-theme="new"] .calibration-route.unknown .calibration-tip-marker {
+  color: var(--nt-warn-fg); background: var(--nt-warn-bg); border-color: var(--nt-warn);
+}
+html[data-theme="new"] .calibration-route.moving .calibration-tip-marker { animation-name: nt-calibration-tip-pulse; }
+@keyframes nt-calibration-tip-pulse {
+  50% { box-shadow: 0 0 0 6px rgba(var(--accent-rgb), .18); }
+}
+html[data-theme="new"] .calibration-route-caption {
+  padding: 10px 16px; margin-bottom: 16px; font-size: 12px;
+  color: var(--muted); background: var(--card); border-color: var(--border); border-radius: 0;
+}
+html[data-theme="new"] .calibration-route-caption strong { color: var(--fg); }
+html[data-theme="new"] .calibration-glossary summary { color: var(--accent); }
+html[data-theme="new"] .calibration-glossary dt { color: var(--fg); }
+
+/* stopped / returning bar */
+html[data-theme="new"] .calibration-recovery {
+  margin-bottom: 16px; padding: 14px 16px; border-radius: 0;
+  border: 1px solid var(--nt-warn); background: var(--nt-warn-bg);
+  box-shadow: inset 2px 0 0 var(--nt-warn-hi);
+}
+html[data-theme="new"] .calibration-recovery > div:first-child { color: var(--nt-fg2); font-size: 12.5px; }
+html[data-theme="new"] .calibration-recovery strong { color: var(--nt-warn-fg); font-size: 14px; }
+
+/* workflow shell + its four tabs */
+html[data-theme="new"] .calibration-workflow { background: var(--card); border-color: var(--border); border-radius: 0; }
+html[data-theme="new"] .calibration-workflow-tabs { background: var(--nt-bg2); border-bottom-color: var(--border); }
+html[data-theme="new"] .calibration-workflow-tabs button {
+  padding: 12px 16px; color: var(--muted); border-right-color: var(--border);
+}
+html[data-theme="new"] .calibration-workflow-tabs button:hover { background: rgba(var(--nt-tint), .03); }
+html[data-theme="new"] .calibration-workflow-tabs button.active {
+  color: var(--accent); background: var(--card); box-shadow: inset 0 -2px 0 var(--accent);
+}
+html[data-theme="new"] .calibration-workflow-tabs strong { font-size: 13.5px; font-weight: 600; color: var(--fg); }
+html[data-theme="new"] .calibration-workflow-tabs button.active strong { color: var(--accent); }
+html[data-theme="new"] .calibration-workflow-tabs small { font-size: 11.5px; }
+html[data-theme="new"] .calibration-workflow-body { padding: 20px; }
+
+/* panel heading */
+html[data-theme="new"] .calibration-task-heading > div > small {
+  margin-bottom: 4px; font-size: 12px; font-weight: 400; letter-spacing: 0;
+  text-transform: none; color: var(--nt-label);
+}
+html[data-theme="new"] .calibration-task-heading h3 {
+  margin: 0 0 4px; font-size: 17px; font-weight: 600;
+  text-transform: none; letter-spacing: 0; color: var(--fg);
+}
+html[data-theme="new"] .calibration-task-heading p { font-size: 12.5px; color: var(--muted); }
+html[data-theme="new"] .calibration-task-heading > span {
+  padding: 4px 10px; border-radius: 0; font-size: 11.5px;
+  color: var(--accent); border-color: var(--accent);
+}
+
+/* route choices (ACE, slot, toolhead, save-for) */
+html[data-theme="new"] .calibration-selector-block > label { font-size: 12px; color: var(--muted); }
+html[data-theme="new"] .calibration-route-option {
+  padding: 10px 12px; border-radius: 0; color: var(--fg);
+  background: var(--nt-input); border: 1px solid var(--nt-ctl);
+}
+html[data-theme="new"] .calibration-route-option strong { font-size: 13.5px; font-weight: 700; }
+html[data-theme="new"] .calibration-route-option small { font-size: 11.5px; color: var(--muted); }
+html[data-theme="new"] .calibration-route-option:hover:not(:disabled) { border-color: var(--accent); }
+html[data-theme="new"] .calibration-route-option.selected {
+  border-color: var(--accent); background: var(--nt-sel); box-shadow: inset 2px 0 0 var(--accent);
+}
+html[data-theme="new"] .calibration-route-option:disabled { opacity: 1; color: var(--nt-disabled); border-color: var(--nt-line); }
+html[data-theme="new"] .calibration-route-option:disabled small { color: var(--nt-disabled); }
+html[data-theme="new"] .calibration-route-option.selected:disabled { border-color: var(--nt-ctl); box-shadow: inset 2px 0 0 var(--nt-ctl); color: var(--nt-fg2); }
+
+/* check list: a line each, the state carried by the mark */
+html[data-theme="new"] .calibration-checks { gap: 0 24px; }
+html[data-theme="new"] .calibration-checks div {
+  padding: 10px 0; border: 0; border-bottom: 1px solid var(--nt-line); border-radius: 0;
+  background: transparent; color: var(--muted); font-size: 12.5px;
+}
+html[data-theme="new"] .calibration-checks div::before { color: var(--nt-warn-fg); }
+html[data-theme="new"] .calibration-checks div.ok { color: var(--fg); background: transparent; border-color: var(--nt-line); }
+html[data-theme="new"] .calibration-checks div.ok::before { color: var(--nt-ok); }
+
+/* step chips: a rule above, like the tab underline */
+html[data-theme="new"] .calibration-steps { gap: 12px; margin: 14px 0; }
+html[data-theme="new"] .calibration-steps div {
+  padding: 8px 0 0; border: 0; border-top: 2px solid var(--nt-ctl); border-radius: 0;
+  background: transparent; color: var(--nt-label); font-size: 12px;
+}
+html[data-theme="new"] .calibration-steps div.active { color: var(--accent); border-top-color: var(--accent); }
+html[data-theme="new"] .calibration-steps div.done { color: var(--nt-ok); border-top-color: var(--nt-ok); }
+
+/* value cells */
+html[data-theme="new"] .calibration-metrics { gap: 0; border: 1px solid var(--border); }
+html[data-theme="new"] .calibration-metrics div {
+  padding: 12px 16px; border: 0; border-right: 1px solid var(--border); border-radius: 0; background: var(--nt-bg2);
+}
+html[data-theme="new"] .calibration-metrics div:last-child { border-right: 0; }
+html[data-theme="new"] .calibration-metrics small { font-size: 12px; text-transform: none; color: var(--nt-label); }
+html[data-theme="new"] .calibration-metrics strong { font-size: 18px; font-weight: 700; color: var(--fg); }
+html[data-theme="new"] .calibration-metrics span { font-size: 11.5px; color: var(--muted); }
+
+/* jog panels */
+html[data-theme="new"] .calibration-jog-panel,
+html[data-theme="new"] .calibration-fine-position {
+  padding: 14px 16px; border-radius: 0; background: var(--nt-bg2); border-color: var(--border);
+}
+html[data-theme="new"] .calibration-fine-position { border-color: var(--nt-warn); }
+html[data-theme="new"] .calibration-fine-head span,
+html[data-theme="new"] .calibration-fine-row > span { font-size: 12px; color: var(--muted); }
+html[data-theme="new"] .calibration-fine-row > strong { color: var(--fg); }
+
+/* buttons: outlined by default, the accent fill for the one next step */
+html[data-theme="new"] .calibration-jogs button,
+html[data-theme="new"] .calibration-page .row button {
+  min-height: 34px; padding: 0 14px; border-radius: 0; font-size: 12.5px;
+  color: var(--fg); background: transparent; border: 1px solid var(--nt-ctl);
+}
+html[data-theme="new"] .calibration-jogs button:hover:not(:disabled),
+html[data-theme="new"] .calibration-page .row button:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+html[data-theme="new"] .calibration-page .row button.primary {
+  min-height: 40px; padding: 0 18px; font-weight: 700;
+  color: var(--accent-fg); background: var(--accent); border-color: var(--accent);
+}
+html[data-theme="new"] .calibration-page .row button.primary:hover:not(:disabled) {
+  color: var(--accent-fg); background: var(--accent-hi); border-color: var(--accent-hi);
+}
+html[data-theme="new"] .calibration-page .row button.warn,
+html[data-theme="new"] .calibration-jogs button.warn {
+  color: var(--nt-danger-fg); border-color: var(--nt-danger); background: transparent;
+}
+html[data-theme="new"] .calibration-page .row button.warn:hover:not(:disabled) {
+  color: var(--nt-on-color); background: var(--nt-danger); border-color: var(--nt-danger);
+}
+html[data-theme="new"] .calibration-page button:disabled { opacity: 1; }
+html[data-theme="new"] .calibration-jogs button:disabled,
+html[data-theme="new"] .calibration-page .row button:disabled { color: var(--nt-disabled); border-color: var(--nt-line); }
+html[data-theme="new"] .calibration-page .row button.primary:disabled {
+  color: var(--nt-main-dis-fg); background: var(--nt-main-dis-bg); border-color: var(--nt-main-dis-bg);
+}
+
+/* drag track */
+html[data-theme="new"] .calibration-track-wrap {
+  padding: 14px 16px 10px; border-radius: 0; background: var(--nt-bg2); border-color: var(--border);
+}
+html[data-theme="new"] .calibration-track-wrap > p { font-size: 12.5px; color: var(--muted); }
+html[data-theme="new"] .calibration-track { height: 2px; border-radius: 0; background: var(--nt-ctl); }
+html[data-theme="new"] .calibration-track-fill { border-radius: 0; background: var(--accent); }
+html[data-theme="new"] .calibration-track-hub { background: var(--nt-warn-hi); }
+html[data-theme="new"] .calibration-track-hub small { color: var(--nt-warn-fg); font-size: 11px; }
+html[data-theme="new"] .calibration-track-handle { background: var(--accent); border-color: var(--nt-bg2); }
+html[data-theme="new"] .calibration-track-ghost { border-color: var(--accent); }
+html[data-theme="new"] .calibration-track-ends { font-size: 11.5px; color: var(--nt-label); }
+html[data-theme="new"] .calibration-drag-label { font-size: 12.5px; color: var(--accent); }
+
+/* messages */
+html[data-theme="new"] .calibration-notice,
+html[data-theme="new"] .calibration-warning,
+html[data-theme="new"] .calibration-success {
+  padding: 12px 16px; border-radius: 0; font-size: 12.5px; line-height: 1.5;
+}
+html[data-theme="new"] .calibration-notice { color: var(--muted); background: var(--nt-bg2); border-color: var(--border); }
+html[data-theme="new"] .calibration-notice strong { color: var(--fg); }
+html[data-theme="new"] .calibration-warning {
+  color: var(--nt-warn-fg); background: var(--nt-warn-bg); border: 1px solid var(--nt-warn);
+  box-shadow: inset 2px 0 0 var(--nt-warn-hi);
+}
+html[data-theme="new"] .calibration-success {
+  color: var(--fg); background: var(--nt-bg2); border: 1px solid var(--border);
+  box-shadow: inset 2px 0 0 var(--nt-ok);
+}
+html[data-theme="new"] .calibration-success strong { color: var(--nt-ok); }
+html[data-theme="new"] .calibration-details { color: var(--muted); font-size: 12.5px; }
+html[data-theme="new"] .calibration-panel p.muted { font-size: 12.5px; color: var(--muted); }
+html[data-theme="new"] .calibration-details summary { color: var(--fg); }
+
+/* results table */
+html[data-theme="new"] .calibration-review { border: 1px solid var(--border); font-size: 13px; }
+html[data-theme="new"] .calibration-review th {
+  padding: 10px 12px; font-size: 12px; font-weight: 400; color: var(--muted); border-bottom-color: var(--border);
+}
+html[data-theme="new"] .calibration-review td { padding: 10px 12px; border-bottom-color: var(--border); }
+html[data-theme="new"] .calibration-review tr:last-child td { border-bottom: 0; }
+html[data-theme="new"] .calibration-review td small { font-size: 11.5px; color: var(--muted); }
+html[data-theme="new"] .calibration-review td.save { color: var(--accent); font-weight: 700; font-size: 14px; }
+html[data-theme="new"] .calibration-review input {
+  height: 30px; border-radius: 0; color: var(--fg); background: var(--nt-input); border: 1px solid var(--nt-ctl);
+}
+html[data-theme="new"] .calibration-review input:focus { outline: none; border-color: var(--accent); }
+
+/* saved values, clear, undo bar and the clear dialog */
+html[data-theme="new"] .calibration-saved-values {
+  padding: 14px 16px; border-radius: 0; background: var(--nt-bg2); border-color: var(--border);
+}
+html[data-theme="new"] .calibration-saved-head { font-size: 12px; }
+html[data-theme="new"] .calibration-badge { border-radius: 0; font-size: 11.5px; border-color: var(--nt-ctl); }
+html[data-theme="new"] .calibration-badge.own { color: var(--accent); border-color: var(--accent); }
+html[data-theme="new"] .calibration-badge.shared { color: var(--nt-ok); border-color: var(--nt-ok); }
+html[data-theme="new"] .calibration-badge.none { color: var(--nt-warn-fg); border-color: var(--nt-warn); }
+html[data-theme="new"] .calibration-clear-table { font-size: 13px; }
+html[data-theme="new"] .calibration-clear-table th { font-size: 12px; font-weight: 400; color: var(--nt-label); }
+html[data-theme="new"] .calibration-clear-table th,
+html[data-theme="new"] .calibration-clear-table td { padding: 8px 10px; border-bottom-color: var(--nt-line); }
+html[data-theme="new"] .calibration-clear-table td small { font-size: 11px; color: var(--nt-label); }
+html[data-theme="new"] .calibration-clear-table tr.unset td { color: var(--nt-disabled); }
+html[data-theme="new"] .calibration-clear-table td.changed { color: var(--nt-warn-fg); }
+html[data-theme="new"] .calibration-clear-reason { font-size: 12px; }
+html[data-theme="new"] .calibration-clear-reason.blocked { color: var(--nt-warn-fg); }
+html[data-theme="new"] .calibration-undo {
+  border-radius: 0; font-size: 12.5px; background: var(--nt-bg2);
+  border-color: var(--border); border-left: 1px solid var(--border);
+  box-shadow: inset 2px 0 0 var(--nt-warn-hi);
+}
+html[data-theme="new"] .calibration-undo.done { box-shadow: inset 2px 0 0 var(--nt-ok); }
+html[data-theme="new"] .nt-confirm.calibration-clear-dialog { width: 500px; }
+html[data-theme="new"] .nt-confirm > .calibration-clear-table { margin: 14px 18px 0; width: calc(100% - 36px); }
+html[data-theme="new"] .nt-confirm > .calibration-warning,
+html[data-theme="new"] .nt-confirm > .calibration-notice { margin: 12px 18px 0; }
+html[data-theme="new"] .nt-confirm .nt-dlg-foot .nt-main.calibration-clear-confirm {
+  color: var(--nt-on-color); background: var(--nt-danger); border-color: var(--nt-danger);
+}
+@media (max-width: 760px) {
+  html[data-theme="new"] .calibration-workflow-body { padding: 14px 12px; }
+  html[data-theme="new"] .calibration-steps { gap: 8px; }
+  html[data-theme="new"] .calibration-steps div { font-size: 11px; }
+}
+@media (max-width: 560px) {
+  html[data-theme="new"] .calibration-guided .calibration-route { padding: 14px 12px; }
+  html[data-theme="new"] .calibration-route-tube { width: 2px; height: 34px; }
+  html[data-theme="new"] .calibration-route-tube small { top: 50%; }
+  html[data-theme="new"] .calibration-metrics div { border-right: 0; border-bottom: 1px solid var(--border); }
+  html[data-theme="new"] .calibration-metrics div:last-child { border-bottom: 0; }
+  html[data-theme="new"] .calibration-review th,
+  html[data-theme="new"] .calibration-review td { padding: 8px 6px; }
+  html[data-theme="new"] .calibration-page .row button.primary { flex: 1 1 100%; }
+  html[data-theme="new"] .calibration-clear-table th,
+  html[data-theme="new"] .calibration-clear-table td { padding: 7px 5px; }
+}
+
 /* ---- Light shade: surfaces the new design inherits from style.css ----
    style.css paints these with fixed dark colours. The dark shade lives
    with that, the light one replaces them here. Kept at the end of the file
@@ -1487,3 +1842,2314 @@ html[data-theme="new"][data-shade="light"] .panel-card.op-unloading { animation-
 html[data-theme="new"][data-shade="light"] .ace-card.offline > :not(h2) { opacity: .5; }
 html[data-theme="new"][data-shade="light"] .panel:has(.panel-temp .ace-offline-text) .panel-cards { opacity: .55; }
 html[data-theme="new"][data-shade="light"] .preflight-dialog .row > button.primary:disabled { opacity: 1; background: var(--nt-main-dis-bg); border-color: var(--nt-main-dis-bg); color: var(--nt-main-dis-fg); }
+
+/* Control tab (Print Hub): camera, print panel, console. The shared rules in
+   style.css use the theme variables; this squares the cards with the other
+   tabs and puts the console on the well tokens. */
+html[data-theme="new"] .control-webcam,
+html[data-theme="new"] .control-print,
+html[data-theme="new"] .control-console { border-radius: 0; }
+html[data-theme="new"] .control-webcam .webcam-foot { background: var(--nt-bg2); border-top-color: var(--nt-line); }
+html[data-theme="new"] .control-print h3,
+html[data-theme="new"] .control-console h3 {
+  font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--nt-label); }
+html[data-theme="new"] .console-log { background: var(--nt-well); border-color: var(--nt-well-edge); border-radius: 0; }
+/* Print history */
+html[data-theme="new"] .history-table { border: 1px solid var(--border); }
+html[data-theme="new"] .history-table th { padding: 10px 12px; font-size: 11px; letter-spacing: .04em; text-transform: uppercase; color: var(--nt-label); }
+html[data-theme="new"] .history-table td { padding: 10px 12px; border-bottom: 1px solid var(--border); font-size: 13px; }
+html[data-theme="new"] .history-row:hover { background: var(--nt-sel); }
+html[data-theme="new"] .history-detail td { background: var(--nt-sel); }
+html[data-theme="new"] .history-stat { padding: 4px 10px; border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
+html[data-theme="new"] .history-stat .ok { color: var(--nt-ok); }
+
+
+/* Enhanced 2.0 Print Time Card */
+.pc-status.pc-time-summary {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 12px 0 16px;
+    padding: 16px;
+    border: 1px solid #15bdc6;
+    border-radius: 10px;
+    background: rgba(21, 189, 198, 0.08);
+}
+
+.pc-time-summary-title {
+    color: #15bdc6;
+    font-size: 16px;
+    font-weight: 700;
+    padding-bottom: 8px;
+    border-bottom: 1px solid rgba(21,189,198,0.3);
+}
+
+.pc-time-summary .pill {
+    display: block;
+    padding: 8px;
+}
+
+.pc-time-summary .muted.small {
+    font-size: 14px;
+}
+
+
+/* ==============================================================
+   ENHANCED_2_ACE_VISUAL_V1
+   Original Enhanced 2.0 device appearance.
+   Supports 1-4 units without changing spool data or controls.
+   ============================================================== */
+
+/* 1 ACE: one large device; 2-4 ACEs: maximum two columns. */
+html[data-theme="new"] .ace-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 560px));
+    max-width: 1144px;
+    gap: 24px;
+    justify-content: start;
+    align-items: start;
+}
+
+html[data-theme="new"] .ace-grid > .ace-card:only-child {
+    grid-column: 1 / -1;
+    width: min(560px, 100%);
+}
+
+html[data-theme="new"] .ace-grid.ace-grid-right {
+    justify-content: end;
+}
+
+html[data-theme="new"] .ace-grid.ace-grid-right > .ace-card:only-child {
+    justify-self: end;
+}
+
+@media (max-width: 950px) {
+    html[data-theme="new"] .ace-grid {
+        grid-template-columns: minmax(0, 560px);
+    }
+    html[data-theme="new"] .ace-grid > .ace-card:only-child {
+        grid-column: 1;
+    }
+}
+
+/* Device body: dark metallic chassis with a tinted front cover. */
+html[data-theme="new"] .ace-grid > .ace-card {
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+    overflow: hidden;
+    border: 1px solid #42515a;
+    border-radius: 12px 12px 18px 18px;
+    background: linear-gradient(
+        145deg, #27333c 0%, #151d23 48%, #0e1519 100%
+    );
+    box-shadow:
+        0 17px 28px -12px rgba(0,0,0,.7),
+        inset 1px 1px 0 rgba(255,255,255,.14),
+        inset -2px -2px 0 rgba(0,0,0,.45);
+}
+
+html[data-theme="new"] .ace-grid > .ace-card.primary {
+    border-color: var(--accent);
+}
+
+html[data-theme="new"] .ace-grid .ace-card > h2 {
+    position: relative;
+    z-index: 2;
+    min-height: 48px;
+    background: linear-gradient(
+        180deg, #313d45 0%, #1b272e 75%, #131c22 100%
+    );
+    border-bottom: 1px solid #465158;
+}
+
+html[data-theme="new"] .ace-grid .ace-card > .slot-row {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 10px 10px 0;
+    border: 1px solid #364950;
+    border-radius: 9px 9px 3px 3px;
+    background:
+        linear-gradient(150deg,
+            rgba(138,171,184,.10),
+            rgba(2,9,13,.12) 48%,
+            rgba(2,9,13,.40)),
+        #10191e;
+    box-shadow:
+        inset 0 9px 19px rgba(0,0,0,.45),
+        inset 1px 1px 0 rgba(210,234,240,.07);
+    overflow: hidden;
+}
+
+html[data-theme="new"] .ace-grid .slot-cell {
+    border-right-color: rgba(118,150,159,.20);
+}
+
+html[data-theme="new"] .ace-grid .nt-slot-img {
+    background:
+        radial-gradient(ellipse at 50% 70%,
+          rgba(126,159,170,.12), transparent 66%);
+    border-bottom-color: rgba(118,150,159,.17);
+}
+
+/* Keep the existing gram-based --p and actual --c colour variables. */
+html[data-theme="new"] .ace-grid .nt-slot-img .nt-spool {
+    filter: drop-shadow(5px 7px 4px rgba(0,0,0,.55));
+}
+
+html[data-theme="new"] .ace-grid .nt-slot-img .nt-spool > i {
+    border: 1px solid rgba(152,169,178,.37);
+    border-radius: 4px;
+    background: linear-gradient(
+        90deg, #38454e, #82929b 35%, #2a3941 80%
+    );
+}
+
+html[data-theme="new"] .ace-grid .nt-slot-img .nt-core {
+    background: linear-gradient(
+        90deg, #172127, #27323a 50%, #10181d
+    );
+    border: 1px solid rgba(137,158,169,.24);
+}
+
+/* Lower housing makes four slot images feel like one ACE device. */
+html[data-theme="new"] .e2-device-plinth {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    height: 45px;
+    padding: 0 17px;
+    background: linear-gradient(
+        170deg, #35424b 0%, #253039 34%,
+        #182228 68%, #0e171b 100%
+    );
+    border-top: 2px solid #43545e;
+    box-shadow: inset 0 2px 0 rgba(255,255,255,.09);
+    pointer-events: none;
+}
+
+html[data-theme="new"] .e2-device-vents {
+    width: 58px;
+    height: 16px;
+    opacity: .55;
+    border-radius: 2px;
+    background: repeating-linear-gradient(
+        90deg,
+        #0a1115 0 3px,
+        #475761 3px 4px,
+        transparent 4px 7px
+    );
+}
+
+html[data-theme="new"] .e2-device-brand {
+    margin-left: auto;
+    color: #aab6bd;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .16em;
+    text-shadow: 0 1px 2px #000;
+}
+
+html[data-theme="new"] .e2-device-indicator {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-radius: 50%;
+    background: #5c6265;
+    box-shadow: inset 0 1px 2px #14191c;
+}
+
+html[data-theme="new"] .e2-device-indicator.e2-device-online {
+    background: #69dbb3;
+    box-shadow: 0 0 9px rgba(105,219,179,.55);
+}
+
+html[data-theme="new"] .ace-grid .ace-card.offline
+.e2-device-indicator {
+    background: #a25050;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .ace-grid .ace-card {
+        transition: none;
+    }
+}
+
+
+/* ========================================================
+   ENHANCED_2_TOOLHEAD_U1_V1
+   Snapmaker U1 inspired original printhead visual
+   ======================================================== */
+
+html[data-theme="new"] .toolhead-card {
+    position: relative;
+    overflow: hidden;
+    grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 108px;
+    grid-template-rows: 22px 23px 43px auto auto;
+    min-height: 150px;
+    background:
+      linear-gradient(145deg, rgba(108,132,144,.07), transparent 45%),
+      var(--card);
+    border-color: #33444d;
+}
+
+html[data-theme="new"] .toolhead-card.present {
+    border-color: #4a7c72;
+}
+
+html[data-theme="new"] .toolhead-card.load-failed {
+    border-color: #a35d53;
+}
+
+html[data-theme="new"] .e2-u1-head {
+    grid-area: gauge;
+    align-self: center;
+    justify-self: end;
+    width: 76px;
+    height: 98px;
+    margin-right: 6px;
+    position: relative;
+    pointer-events: none;
+    filter: drop-shadow(3px 7px 5px rgba(0,0,0,.45));
+}
+
+html[data-theme="new"] .e2-u1-head svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+html[data-theme="new"] .e2-u1-filament {
+    opacity: .22;
+    transition: opacity .28s ease;
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-loaded .e2-u1-filament {
+    opacity: 1;
+}
+
+html[data-theme="new"] .e2-u1-led {
+    fill: #788289;
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-loaded .e2-u1-led {
+    fill: #64d9b1;
+    filter: drop-shadow(0 0 4px rgba(100,217,177,.75));
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-fault .e2-u1-led {
+    fill: #f06f68;
+    filter: drop-shadow(0 0 4px rgba(240,111,104,.55));
+}
+
+html[data-theme="new"] .e2-u1-head.e2-u1-moving .e2-u1-led {
+    fill: #efbd60;
+    animation: e2-u1-led-pulse .95s ease-in-out infinite;
+}
+
+@keyframes e2-u1-led-pulse {
+    0%,100% { opacity: .4; }
+    50% { opacity: 1; }
+}
+
+/* existing source spool stays visible */
+html[data-theme="new"] .toolhead-card .nt-spool-th {
+    grid-area: gauge;
+    align-self: center;
+    justify-self: start;
+    margin: 0 0 0 4px;
+    height: 40px;
+    z-index: 1;
+}
+
+html[data-theme="new"] .toolhead-card .nt-spool-th .nt-core {
+    width: 15px;
+}
+
+html[data-theme="new"] .toolhead-card .feeder-tile {
+    grid-area: gauge;
+    align-self: center;
+    justify-self: start;
+    margin: 0 0 0 4px;
+    width: 25px;
+    height: 40px;
+    z-index: 2;
+}
+
+@media (max-width: 600px) {
+    html[data-theme="new"] .toolhead-card {
+        grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr) 96px;
+    }
+    html[data-theme="new"] .e2-u1-head {
+        width: 68px;
+        height: 88px;
+        margin-right: 3px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .e2-u1-head * {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+
+/* ENHANCED_2_TOOLHEAD_COLOR_V2 */
+
+/* Kafa kartının kenarı ve arka planı filament renginde. */
+html[data-theme="new"] .toolhead-card {
+    border-color: color-mix(
+        in srgb, var(--th-accent) 55%, #4b626c
+    );
+    background:
+        linear-gradient(
+            135deg,
+            color-mix(in srgb, var(--th-accent) 17%, transparent),
+            transparent 68%
+        ),
+        var(--card);
+}
+
+/* Kartın üzerinde filament renk şeridi. */
+html[data-theme="new"] .toolhead-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: var(--th-accent);
+    border-bottom: 1px solid rgba(255,255,255,.16);
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* Yükleme hatası kırmızı kalır. */
+html[data-theme="new"] .toolhead-card.load-failed {
+    border-color: #b6564e;
+}
+
+/* Eski küçük dekoratif makara kaldırılır. */
+html[data-theme="new"] .toolhead-card .nt-spool-th {
+    display: none !important;
+}
+
+/* Feeder/Manual düzenleme düğmesi görünmez tıklama
+   alanı olarak U1 kafa görselinin üzerinde kalır. */
+html[data-theme="new"] .toolhead-card:has(.e2-u1-head)
+.feeder-tile {
+    grid-area: gauge;
+    justify-self: end;
+    align-self: center;
+    width: 76px;
+    height: 98px;
+    margin: 0 6px 0 0;
+    padding: 0;
+    border: 0 !important;
+    background: none !important;
+    background-image: none !important;
+    opacity: 0;
+    z-index: 3;
+    cursor: pointer;
+}
+
+/* Kafa görseli sağda, yazılar solda. */
+html[data-theme="new"] .e2-u1-head {
+    margin-right: 10px;
+}
+
+/* Siyah/beyaz filamentlerde yazılar okunaklı kalır. */
+html[data-theme="new"] .toolhead-card .nt-th-mat {
+    color: var(--fg);
+}
+
+
+/* ENHANCED_2_TOOLHEAD_COLOR_V3
+   Belirgin, filament rengine dayalı tam kart boyaması. */
+
+html[data-theme="new"] .toolhead-grid .toolhead-card {
+    background: linear-gradient(
+        125deg,
+        color-mix(in srgb, var(--th-accent, #64727b) 38%, #131b20) 0%,
+        color-mix(in srgb, var(--th-accent, #64727b) 28%, #10191e) 55%,
+        color-mix(in srgb, var(--th-accent, #64727b) 20%, #0b1317) 100%
+    );
+    border-color: color-mix(
+        in srgb,
+        var(--th-accent, #64727b) 78%,
+        #71818a
+    );
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.12),
+        inset 0 0 25px rgba(0,0,0,.10);
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card.present:not(.load-failed) {
+    border-color: color-mix(
+        in srgb,
+        var(--th-accent, #64727b) 78%,
+        #71818a
+    );
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card.load-failed {
+    border-color: #d05d50;
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card .nt-th-mat {
+    color: var(--fg);
+}
+
+html[data-theme="new"] .toolhead-grid
+.toolhead-card .nt-spool-th {
+    display: none !important;
+}
+
+
+/* ENHANCED_2_WIRING_ANIMATION_V1 */
+
+/* Yeni bağlantı ilk kez göründüğünde çizilerek oluşur. */
+html[data-theme="new"] .wiring-overlay .e2-wire-base {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 0;
+    animation: e2-wire-draw .9s ease-out both;
+    filter: drop-shadow(0 0 2px rgba(190,215,225,.35));
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-loading {
+    animation: e2-wire-draw 1.5s ease-out both;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-unloading {
+    animation: e2-wire-retract 1.5s ease-in both;
+}
+
+/* Yükleme boyunca ACE -> kafa yönünde hareketli ışık. */
+html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+    stroke-dasharray: 10 90;
+    stroke-dashoffset: 100;
+    opacity: .95;
+    filter: brightness(1.35) drop-shadow(0 0 3px currentColor);
+    pointer-events: none;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-loading {
+    animation: e2-wire-flow-forward 1.3s linear infinite;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-unloading {
+    animation: e2-wire-flow-reverse 1.3s linear infinite;
+}
+
+@keyframes e2-wire-draw {
+    from { stroke-dashoffset: 100; }
+    to   { stroke-dashoffset: 0; }
+}
+
+@keyframes e2-wire-retract {
+    from { stroke-dashoffset: 0; }
+    to   { stroke-dashoffset: 100; }
+}
+
+@keyframes e2-wire-flow-forward {
+    from { stroke-dashoffset: 100; }
+    to   { stroke-dashoffset: 0; }
+}
+
+@keyframes e2-wire-flow-reverse {
+    from { stroke-dashoffset: 0; }
+    to   { stroke-dashoffset: 100; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .wiring-overlay .e2-wire-base,
+    html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+        animation: none !important;
+    }
+
+    html[data-theme="new"] .wiring-overlay .e2-wire-base {
+        stroke-dashoffset: 0;
+    }
+
+    html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+        display: none;
+    }
+}
+
+
+/* ==========================================================
+   ENHANCED_2_PTFE_TUBE_V1
+   White PTFE tubes and slow, coloured filament travel
+   ========================================================== */
+
+html[data-theme="new"] .wiring-overlay .e2-ptfe-outer {
+    opacity: .95;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-ptfe-inner {
+    opacity: .96;
+    filter: drop-shadow(0 1px 2px rgba(0,0,0,.6));
+}
+
+/* Filament ve çevresindeki kenarlık birlikte çizilir. */
+html[data-theme="new"] .wiring-overlay .e2-filament-outline,
+html[data-theme="new"] .wiring-overlay .e2-wire-base {
+    stroke-dasharray: 100;
+    stroke-dashoffset: 0;
+    animation: e2-wire-draw 4.8s ease-in-out both;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-loading,
+html[data-theme="new"] .wiring-overlay .e2-filament-loading {
+    animation: e2-wire-draw 4.8s ease-in-out both;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-unloading,
+html[data-theme="new"] .wiring-overlay .e2-filament-unloading {
+    animation: e2-wire-retract 4.8s ease-in-out both;
+}
+
+/* Hareketli uç, çizilme hızıyla uyumlu. */
+html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+    stroke-dasharray: 5 95;
+    opacity: .9;
+    filter: drop-shadow(0 0 3px rgba(255,255,255,.85));
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-loading {
+    animation: e2-wire-flow-forward 4.8s linear infinite;
+}
+
+html[data-theme="new"] .wiring-overlay .e2-wire-flow-unloading {
+    animation: e2-wire-flow-reverse 4.8s linear infinite;
+}
+
+/* Hareket azaltma tercihi: borular ve bağlantılar sabit. */
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"] .wiring-overlay .e2-filament-outline,
+    html[data-theme="new"] .wiring-overlay .e2-wire-base {
+        animation: none !important;
+        stroke-dashoffset: 0 !important;
+    }
+
+    html[data-theme="new"] .wiring-overlay .e2-wire-flow {
+        display: none;
+    }
+}
+
+
+/* =========================================================
+   ENHANCED_2_PTFE_LAYOUT_V2
+   Ayrı PTFE kanalları ve açık baskı kafası başlığı
+   ========================================================= */
+
+/* ACE altında 4 PTFE için yeterli bağlantı koridoru. */
+html[data-theme="new"] .ace-th-wrap .ace-grid {
+    margin-bottom: 106px !important;
+}
+
+/* Siyah ayırıcı bant kaldırıldı. */
+html[data-theme="new"] .ace-th-wrap .th-section-head {
+    margin: 0 0 8px !important;
+    padding: 0 !important;
+    background: transparent !important;
+    border: 0 !important;
+    box-shadow: none !important;
+}
+
+/* Başlık metni korunuyor. */
+html[data-theme="new"]
+.ace-th-wrap .th-section-head > span:first-child {
+    padding: 5px 0 8px;
+}
+
+/* Tümünü Boşalt bağımsız düğme olarak kalır. */
+html[data-theme="new"]
+.ace-th-wrap .th-section-head .unload-all-btn {
+    height: 28px;
+    padding: 0 12px;
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--nt-danger-fg);
+}
+
+/* Borular artık başlık alanında gizlenmez.
+   SVG hiçbir tıklamayı engellemez. */
+html[data-theme="new"] .ace-th-wrap .wiring-overlay {
+    z-index: 2;
+    pointer-events: none;
+}
+
+html[data-theme="new"] .ace-th-wrap .th-section-head {
+    z-index: 3;
+}
+
+/* Beyaz PTFE gövde ve içindeki gerçek filament rengi korunur. */
+html[data-theme="new"]
+.ace-th-wrap .e2-ptfe-outer,
+html[data-theme="new"]
+.ace-th-wrap .e2-ptfe-inner {
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+
+/* ENHANCED_2_SPOOL_ROTATION_V2 */
+
+/* Makara yan destekleri sabit, filament sarımları hareketli. */
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill,
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill {
+    background-size: 12px 100%, 12px 100%, 100% 100%;
+    background-repeat: repeat-x, repeat-x, no-repeat;
+    will-change: background-position;
+}
+
+/* Yükleme */
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill {
+    animation: e2-spool-forward 1.6s linear infinite;
+}
+
+/* Boşaltma */
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill {
+    animation: e2-spool-reverse 1.6s linear infinite;
+}
+
+@keyframes e2-spool-forward {
+    from { background-position: 0 0, 0 0, 0 0; }
+    to   { background-position: 36px 0, 36px 0, 0 0; }
+}
+
+@keyframes e2-spool-reverse {
+    from { background-position: 0 0, 0 0, 0 0; }
+    to   { background-position: -36px 0, -36px 0, 0 0; }
+}
+
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill,
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill {
+    filter: brightness(1.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html[data-theme="new"]
+    .nt-spool.e2-spool-loading .nt-fill,
+    html[data-theme="new"]
+    .nt-spool.e2-spool-unloading .nt-fill {
+        animation: none !important;
+        will-change: auto;
+    }
+}
+
+
+/* ENHANCED_2_SPOOL_MENU_V1 */
+html[data-theme="new"] .nt-picker .e2-picker-quick {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    min-height: 50px;
+    padding: 9px 18px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(116, 144, 157, .055);
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-connection {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-connection span {
+    color: var(--muted);
+    font-size: 12px;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-connection strong {
+    color: var(--fg);
+    font-size: 14px;
+    font-weight: 700;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-unload {
+    border: 1px solid var(--nt-danger-fg);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--nt-danger-fg);
+    padding: 7px 16px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-unload:hover:not(:disabled) {
+    background: var(--nt-danger);
+    color: var(--nt-on-color);
+}
+
+html[data-theme="new"] .nt-picker .e2-picker-unload:disabled {
+    opacity: .4;
+    cursor: not-allowed;
+}
+
+
+/* ENHANCED_2_ACE_SANDWICH_V2
+   ACE 1-2 üstte, T1-T4 ortada, ACE 3-4 altta. */
+
+html[data-theme="new"] .ace-th-wrap.e2-ace-sandwich {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 132px auto auto 132px auto;
+    column-gap: 22px;
+    row-gap: 0;
+    align-items: start;
+}
+
+/* Vue DOM yapısı değişmeden ACE kartlarını grid öğesi yap. */
+html[data-theme="new"] .e2-ace-sandwich > .ace-grid {
+    display: contents !important;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich .ace-grid > .ace-card {
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+    margin: 0;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich .ace-grid > .ace-card:nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich .ace-grid > .ace-card:nth-child(2) {
+    grid-column: 2;
+    grid-row: 1;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich .ace-grid > .ace-card:nth-child(3) {
+    grid-column: 1;
+    grid-row: 6;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich .ace-grid > .ace-card:nth-child(4) {
+    grid-column: 2;
+    grid-row: 6;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich > .th-section-head {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    margin: 0 !important;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich > .toolhead-grid {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    margin: 0;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich > .wiring-overlay {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 2;
+}
+
+/* ENHANCED_2_ACE_SANDWICH_HEADER_FIX */
+html[data-theme="new"]
+.e2-ace-sandwich > .th-section-head {
+    justify-content: flex-start !important;
+    gap: 0;
+}
+
+html[data-theme="new"]
+.e2-ace-sandwich > .th-section-head .th-section-actions {
+    margin-left: 65px !important;
+}
+
+
+/* ENHANCED_2_UNLOAD_STATUS_BAR_V3 */
+
+/* Durum çubuğunun boş dördüncü hücresi. */
+html[data-theme="new"] .status-row .e2-status-action-cell {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    min-width: 0;
+    padding: 8px 14px;
+    border-right: 0;
+}
+
+/* Yükleme/boşaltma işlem grubu. */
+html[data-theme="new"]
+.status-row .e2-status-operations {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin: 0 !important;
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations .unload-all-btn {
+    min-height: 32px;
+    padding: 6px 12px;
+    border: 1px solid var(--nt-danger-fg);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--nt-danger-fg);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations .unload-all-btn:hover:not(:disabled) {
+    background: var(--nt-danger);
+    color: var(--nt-on-color);
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations .cancel-unload-btn {
+    min-height: 32px;
+    padding: 5px 9px;
+    margin: 0;
+    border: 1px solid var(--nt-danger-fg);
+    border-radius: 4px;
+    background: var(--nt-danger);
+    color: var(--nt-on-color);
+    cursor: pointer;
+}
+
+html[data-theme="new"]
+.status-row .e2-status-operations button:disabled {
+    opacity: .35;
+    cursor: not-allowed;
+}
+
+
+/* ENHANCED_2_MACRO_TURQUOISE_V1 */
+
+html[data-theme="new"] .enhanced-macros-tab .em-macro {
+    background: #078da7;
+    border: 1px solid #18c4d7;
+    color: #ffffff;
+    font-weight: 600;
+    transition: background .15s, border-color .15s;
+}
+
+html[data-theme="new"] .enhanced-macros-tab .em-macro:hover:not(:disabled) {
+    background: #12b8d0;
+    border-color: #58e1ed;
+    color: #ffffff;
+}
+
+html[data-theme="new"] .enhanced-macros-tab .em-macro:active:not(:disabled) {
+    background: #066b82;
+}
+
+html[data-theme="new"] .enhanced-macros-tab .em-macro:focus-visible {
+    outline: 2px solid #70e5f0;
+    outline-offset: 2px;
+}
+
+/* ENHANCED_2_MACRO_PARAMS_V3 */
+html[data-theme="new"] .em-macro-unit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+html[data-theme="new"] .em-macro-unit > .em-macro {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+html[data-theme="new"] .em-macro-unit.em-expanded {
+  grid-column: span 2;
+}
+html[data-theme="new"] .em-param-panel {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--card);
+}
+html[data-theme="new"] .em-param-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+html[data-theme="new"] .em-param-panel input,
+html[data-theme="new"] .em-param-panel select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px;
+}
+html[data-theme="new"] .em-param-panel .em-param-run {
+  grid-column: 1 / -1;
+  background: #078da7;
+  color: #fff;
+  border-color: #18c4d7;
+  font-weight: 600;
+}
+@media (max-width: 600px) {
+  html[data-theme="new"] .em-macro-unit.em-expanded {
+    grid-column: 1 / -1;
+  }
+  html[data-theme="new"] .em-param-panel {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ENHANCED_2_THERMAL_MOTION_ROW_V1 */
+
+html[data-theme="new"] .enh-thermal-motion-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: stretch;
+  margin: 16px 0;
+}
+
+html[data-theme="new"] .enh-thermal-motion-row > .temperature-panel,
+html[data-theme="new"] .enh-thermal-motion-row > .enh-motion-card {
+  min-width: 0;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+}
+
+html[data-theme="new"] .enh-motion-card {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+}
+
+html[data-theme="new"] .enh-motion-card > .enh-motion-header {
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 0 0 14px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+
+html[data-theme="new"] .enh-motion-header h2 {
+  margin: 4px 0 0;
+  font-size: 18px;
+}
+
+html[data-theme="new"] .enh-motion-eyebrow {
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+html[data-theme="new"] .enh-motion-demo {
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+html[data-theme="new"] .enh-motion-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 14px 0;
+}
+
+html[data-theme="new"] .enh-motion-toolbar button,
+html[data-theme="new"] .enh-motion-axis-head button {
+  border-color: var(--accent);
+}
+
+html[data-theme="new"] .enh-motion-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+html[data-theme="new"] .enh-motion-axis {
+  padding: 12px;
+  min-width: 0;
+  background: var(--nt-bg2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+html[data-theme="new"] .enh-motion-axis-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+html[data-theme="new"] .enh-motion-axis-head strong {
+  font-size: 18px;
+}
+
+html[data-theme="new"] .enh-motion-axis-head span {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+html[data-theme="new"] .enh-motion-axis-head span.homed {
+  color: var(--nt-ok);
+}
+
+html[data-theme="new"] .enh-motion-axis-head button {
+  margin-left: auto;
+}
+
+html[data-theme="new"] .enh-motion-steps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+}
+
+html[data-theme="new"] .enh-motion-steps button {
+  min-width: 0;
+  padding: 9px 2px;
+  border: 1px solid #18c4d7;
+  border-radius: 5px;
+  background: #078da7;
+  color: white;
+  font-weight: 600;
+}
+
+html[data-theme="new"] .enh-motion-steps button:disabled {
+  background: var(--nt-well);
+  color: var(--nt-disabled);
+  border-color: var(--border);
+  opacity: .65;
+}
+
+html[data-theme="new"] .enh-motion-steps button:hover:not(:disabled) {
+  background: #12b8d0;
+}
+
+html[data-theme="new"] .enh-motion-hint,
+html[data-theme="new"] .enh-motion-notice,
+html[data-theme="new"] .enh-motion-error {
+  margin: 10px 0;
+  font-size: 12px;
+}
+
+html[data-theme="new"] .enh-motion-hint {
+  color: var(--muted);
+}
+
+html[data-theme="new"] .enh-motion-notice {
+  color: var(--nt-ok);
+}
+
+html[data-theme="new"] .enh-motion-error {
+  color: var(--nt-err-fg);
+}
+
+@media (max-width: 1100px) {
+  html[data-theme="new"] .enh-thermal-motion-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 550px) {
+  html[data-theme="new"] .enh-motion-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+
+/* ENHANCED_2_MOTION_BELOW_CONSOLE_V1 */
+/* Sıcaklık paneli özgün ölçülerine döner.
+   Hareket kartı konsolun altında sağa hizalanır. */
+html[data-theme="new"] .control-tab > .enh-motion-card {
+  box-sizing: border-box;
+  width: 54%;
+  max-width: 100%;
+  margin: 0 0 0 auto;
+  align-self: flex-end;
+}
+@media (max-width: 900px) {
+  html[data-theme="new"] .control-tab > .enh-motion-card {
+    width: 100%;
+    margin-left: 0;
+  }
+}
+
+/* ENHANCED_2_MOTION_COMPACT_FINAL_V1
+   Console width / temperature card height.
+   Temperature card is intentionally untouched.
+*/
+
+html[data-theme="new"] .control-tab > .enh-motion-card {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  height: 264px;
+  min-height: 264px;
+  margin: 0;
+  padding: 12px 14px;
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+html[data-theme="new"] .enh-motion-card > .enh-motion-header {
+  flex: 0 0 auto;
+  padding: 0 0 9px;
+  margin: 0;
+}
+
+html[data-theme="new"] .enh-motion-header h2 {
+  font-size: 17px;
+  margin: 3px 0 0;
+}
+
+html[data-theme="new"] .enh-motion-toolbar {
+  flex: 0 0 auto;
+  margin: 9px 0 6px;
+  gap: 8px;
+}
+
+html[data-theme="new"] .enh-motion-toolbar button {
+  padding: 6px 10px;
+  font-size: 11px;
+}
+
+html[data-theme="new"] .enh-motion-hint {
+  flex: 0 0 auto;
+  margin: 2px 0 7px;
+  font-size: 11px;
+}
+
+html[data-theme="new"] .enh-motion-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: stretch;
+}
+
+html[data-theme="new"] .enh-motion-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 8px;
+  border-radius: 7px;
+}
+
+html[data-theme="new"] .enh-motion-axis-head {
+  gap: 5px;
+  margin-bottom: 7px;
+  flex-wrap: wrap;
+}
+
+html[data-theme="new"] .enh-motion-axis-head strong {
+  font-size: 16px;
+}
+
+html[data-theme="new"] .enh-motion-axis-head span {
+  font-size: 10px;
+}
+
+html[data-theme="new"] .enh-motion-axis-head button {
+  padding: 5px 7px;
+  font-size: 10px;
+}
+
+html[data-theme="new"] .enh-motion-steps {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+html[data-theme="new"] .enh-motion-steps button {
+  padding: 7px 2px;
+  min-height: 27px;
+  font-size: 11px;
+}
+
+html[data-theme="new"] .enh-motion-notice,
+html[data-theme="new"] .enh-motion-error {
+  margin: 4px 0 0;
+  font-size: 11px;
+}
+
+@media (max-width: 1100px) {
+  html[data-theme="new"] .control-tab > .enh-motion-card {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+
+  html[data-theme="new"] .enh-motion-grid {
+    grid-template-columns: 1fr;
+  }
+
+  html[data-theme="new"] .enh-motion-steps {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 550px) {
+  html[data-theme="new"] .enh-motion-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ENHANCED_2_DIAGNOSTICS_UI_V1 */
+html[data-theme="new"] .ed-tab {
+  width:100%; max-width:1250px; padding:15px 0 30px;
+}
+html[data-theme="new"] .ed-header,
+html[data-theme="new"] .ed-log-heading {
+  display:flex; align-items:center; justify-content:space-between;
+  gap:12px; flex-wrap:wrap;
+}
+html[data-theme="new"] .ed-header {
+  padding:0 0 15px; border-bottom:1px solid var(--border);
+}
+html[data-theme="new"] .ed-header h2 {
+  margin:4px 0; font-size:21px;
+}
+html[data-theme="new"] .ed-eyebrow {
+  color:var(--accent); font-size:10px;
+  font-weight:700; letter-spacing:1px;
+}
+html[data-theme="new"] .ed-header p,
+html[data-theme="new"] .ed-log-heading p {margin:4px 0 0}
+html[data-theme="new"] .ed-actions {
+  display:flex; align-items:center; gap:10px;
+}
+html[data-theme="new"] .ed-demo {
+  color:var(--accent); font-size:11px; font-weight:700;
+}
+html[data-theme="new"] .ed-services {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px; margin:16px 0;
+}
+html[data-theme="new"] .ed-service {
+  display:flex; flex-direction:column; gap:13px;
+  min-width:0; padding:15px; background:var(--card);
+  border:1px solid var(--border); border-radius:9px;
+}
+html[data-theme="new"] .ed-service strong {font-size:13px}
+html[data-theme="new"] .ed-status {
+  display:flex; align-items:center; gap:7px;
+  color:var(--muted); font-size:12px;
+}
+html[data-theme="new"] .ed-dot {
+  width:8px; height:8px; border-radius:50%;
+  background:currentColor;
+}
+html[data-theme="new"] .ed-status-online,
+html[data-theme="new"] .ed-status-ready {color:var(--nt-ok)}
+html[data-theme="new"] .ed-status-offline,
+html[data-theme="new"] .ed-status-error {color:var(--nt-err-fg)}
+html[data-theme="new"] .ed-status-demo {color:var(--accent)}
+
+/* ENHANCED_2_CONNECTION_RECOVERY_UI_V1 */
+html[data-theme="new"] .ed-ace-section {
+  margin:0 0 16px;
+  padding:17px;
+  background:var(--card);
+  border:1px solid var(--border);
+  border-radius:9px;
+}
+html[data-theme="new"] .ed-ace-heading h3 {
+  margin:0;
+  font-size:16px;
+}
+html[data-theme="new"] .ed-ace-heading p {
+  margin:5px 0 13px;
+}
+html[data-theme="new"] .ed-ace-grid {
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:12px;
+}
+html[data-theme="new"] .ed-ace-card {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:10px;
+  padding:14px;
+  min-width:0;
+  border:1px solid var(--border);
+  border-radius:8px;
+  background:var(--nt-bg2);
+}
+html[data-theme="new"] .ed-ace-name {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:6px;
+  font-size:12px;
+}
+html[data-theme="new"] .ed-ace-name span,
+html[data-theme="new"] .ed-ace-protocol {
+  color:var(--muted);
+  font-size:11px;
+}
+html[data-theme="new"] .ed-ace-error {
+  margin:0;
+  width:100%;
+  color:var(--nt-err-fg);
+  font-size:11px;
+  overflow-wrap:anywhere;
+}
+html[data-theme="new"] .ed-status-held {
+  color:var(--nt-warn-fg);
+}
+@media(max-width:750px) {
+  html[data-theme="new"] .ed-ace-grid {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media(max-width:420px) {
+  html[data-theme="new"] .ed-ace-grid {
+    grid-template-columns:1fr;
+  }
+}
+
+html[data-theme="new"] .ed-log-card {
+  padding:17px; background:var(--card);
+  border:1px solid var(--border); border-radius:9px;
+}
+/* ENHANCED_2_DIAGNOSTICS_HEALTH_V1 */
+html[data-theme="new"] .ed-health {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:12px; margin:16px 0;
+}
+html[data-theme="new"] .ed-health-card {
+  padding:17px; background:var(--card);
+  border:1px solid var(--border); border-radius:9px;
+}
+html[data-theme="new"] .ed-health-card h3 {
+  font-size:16px; margin:0 0 4px;
+}
+html[data-theme="new"] .ed-kv {
+  display:grid; grid-template-columns:auto 1fr;
+  gap:6px 14px; margin:12px 0 0; font-size:13px;
+}
+html[data-theme="new"] .ed-kv dt {color:var(--muted)}
+html[data-theme="new"] .ed-kv dd {
+  margin:0; font-variant-numeric:tabular-nums;
+}
+html[data-theme="new"] .ed-kv dd.bad {color:#e05252; font-weight:700}
+html[data-theme="new"] .ed-disk {
+  display:grid; grid-template-columns:56px 1fr auto;
+  align-items:center; gap:10px; margin-top:10px; font-size:12px;
+}
+html[data-theme="new"] .ed-bar {
+  height:7px; border-radius:4px; background:var(--border);
+  overflow:hidden;
+}
+html[data-theme="new"] .ed-bar i {
+  display:block; height:100%; background:#078da7; border-radius:4px;
+}
+html[data-theme="new"] .ed-warnings {
+  margin:0 0 16px; padding:12px 16px 12px 30px;
+  border:1px solid #a36d32; border-radius:9px;
+  background:rgba(245,163,64,.08); color:#f5a340; font-size:13px;
+}
+@media(max-width:760px) {
+  html[data-theme="new"] .ed-health {grid-template-columns:1fr}
+}
+html[data-theme="new"] .ed-log-heading h3 {
+  font-size:16px; margin:0;
+}
+html[data-theme="new"] .ed-download {
+  display:inline-flex; padding:9px 12px;
+  background:#078da7; color:white; border-radius:5px;
+  text-decoration:none; font-size:12px; font-weight:600;
+}
+html[data-theme="new"] .ed-toolbar {
+  display:flex; align-items:flex-end; gap:10px;
+  flex-wrap:wrap; margin:16px 0;
+}
+html[data-theme="new"] .ed-toolbar label {
+  display:flex; flex-direction:column; gap:6px;
+  min-width:135px; font-size:11px; color:var(--muted);
+}
+html[data-theme="new"] .ed-toolbar .ed-search {flex:1 1 220px}
+html[data-theme="new"] .ed-toolbar input,
+html[data-theme="new"] .ed-toolbar select {
+  min-height:34px; width:100%;
+}
+html[data-theme="new"] .ed-toolbar button {min-height:34px}
+html[data-theme="new"] .ed-count {
+  color:var(--muted); font-size:11px; margin:0 0 10px;
+}
+html[data-theme="new"] .ed-log-lines {
+  height:min(55vh,480px); min-height:180px;
+  overflow:auto; padding:10px;
+  border:1px solid var(--border); border-radius:6px;
+  background:var(--nt-bg2);
+  font:12px ui-monospace,Consolas,monospace;
+}
+html[data-theme="new"] .ed-log-line {
+  display:grid; grid-template-columns:64px minmax(0,1fr);
+  gap:10px; padding:5px 3px;
+  border-bottom:1px solid var(--border);
+}
+html[data-theme="new"] .ed-log-level {
+  color:var(--muted); font-size:10px; text-transform:uppercase;
+}
+html[data-theme="new"] .ed-log-text {
+  white-space:pre-wrap; overflow-wrap:anywhere;
+}
+html[data-theme="new"] .ed-level-warning .ed-log-level {
+  color:var(--nt-warn-fg);
+}
+html[data-theme="new"] .ed-level-error .ed-log-level {
+  color:var(--nt-err-fg);
+}
+@media(max-width:750px) {
+  html[data-theme="new"] .ed-services {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+@media(max-width:420px) {
+  html[data-theme="new"] .ed-services {
+    grid-template-columns:1fr;
+  }
+}
+
+/* Eject next to Unload: narrow, at the edge of the action strip. */
+html[data-theme="new"] .toolhead-card .toolhead-actions button.ej-btn,
+html[data-theme="new"] .panel-card-actions .panel-btn.ej-btn {
+  flex: 0 0 auto; padding: 0 .55em; font-size: 13px;
+}
+
+html[data-theme="new"] .pf-eject {
+  margin: 0 -20px; padding: 10px 20px; border-bottom: 1px solid var(--border); font-size: 13px;
+}
+html[data-theme="new"] .pf-eject-btn.on {
+  background: var(--nt-ok); border-color: var(--nt-ok); color: var(--nt-on-color);
+}
+html[data-theme="new"] .slot-btns { gap: 0; }
+html[data-theme="new"] .slot-btns .slot-eject-btn { padding: 0 .6em; border-left: 1px solid var(--border); }
+
+/* Eject lock toggle in the filament dialog, left of "Read RFID". */
+html[data-theme="new"] .nt-picker > h3 .eject-lock-btn {
+  border-radius: 0; height: 34px; padding: 0 12px; font-size: 12.5px; font-weight: 600;
+}
+html[data-theme="new"] .nt-picker > h3 .eject-lock-btn + .rfid-btn { margin-left: 0; }
+
+/* ENHANCED_2_TEMP_CHART_V1 */
+.temperature-kind-stepper {
+    border-style: dashed;
+    opacity: .92;
+}
+
+.temperature-chart {
+    margin-top: 14px;
+    padding: 12px 14px 8px;
+    border: 1px solid rgba(128, 128, 128, .28);
+    border-radius: 8px;
+    background: rgba(128, 128, 128, .04);
+}
+
+.temperature-chart-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.temperature-chart-head > strong {
+    font-size: .72rem;
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    opacity: .8;
+}
+
+.temperature-chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: .62rem;
+    opacity: .85;
+}
+
+.temperature-chart-key {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.temperature-chart-key i {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    display: inline-block;
+}
+
+.temperature-chart-canvas {
+    display: block;
+    width: 100%;
+    height: 160px;
+}
+
+/* ENHANCED_2_WIDE_LAYOUT_V1
+   The control tab was pinned to 1440px, so a 2560px monitor spent more
+   than a third of its width on margins. Above 1400px the tab follows the
+   window; the other tabs only loosen to 1800px, where their tables and
+   forms still read well. */
+@media (min-width: 1400px) {
+  main,
+  html[data-theme="new"] main {
+    max-width: min(1800px, 100%);
+  }
+
+  main.main-control-wide,
+  html[data-theme="new"] main.main-control-wide {
+    max-width: none;
+  }
+
+}
+
+/* ENHANCED_2_ONE_SCREEN_V1
+   Two rows of two columns made the page taller than the window: the
+   temperature card sat below the fold. On a wide screen the five cards
+   share one three-column grid instead, and the camera - the only block
+   that grows without limit - is capped in height so both rows fit. */
+@media (min-width: 1600px) {
+  main.main-control-wide > .control-tab {
+    display: grid;
+    grid-template-columns:
+      minmax(0, 1.1fr)
+      minmax(0, 1fr)
+      minmax(0, 1.05fr);
+    grid-template-rows: auto auto;
+    gap: 10px;
+    align-items: start;
+    padding-top: 6px;
+  }
+
+  /* The camera and the print centre are nested in .control-top; flatten it
+     so all five cards can be placed on the same grid. */
+  main.main-control-wide .control-tab > .control-top {
+    display: contents;
+  }
+
+  main.main-control-wide .control-top > .control-cams { grid-area: 1 / 1; }
+  main.main-control-wide .control-top > .print-control-center { grid-area: 1 / 2; }
+  main.main-control-wide .control-tab > .control-console { grid-area: 1 / 3; }
+  main.main-control-wide .control-tab > .temperature-panel { grid-area: 2 / 1; }
+  main.main-control-wide .control-tab > .control-print { grid-area: 2 / 2; }
+  main.main-control-wide .control-tab > .enh-motion-card {
+    grid-area: 2 / 3;
+    width: 100%;
+    margin: 0;
+  }
+
+  main.main-control-wide,
+  html[data-theme="new"] main.main-control-wide {
+    padding-bottom: 10px;
+  }
+
+  main.main-control-wide .control-webcam .webcam-img,
+  main.main-control-wide .control-webcam canvas {
+    max-height: 33vh;
+  }
+
+  main.main-control-wide .control-console .console-log {
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 100px;
+    max-height: 21vh;
+  }
+
+  main.main-control-wide .control-print .pc-row {
+    margin: .3rem 0;
+  }
+
+  main.main-control-wide .control-print > h3 {
+    margin-bottom: .3rem;
+  }
+
+  html[data-theme="new"] .temperature-chart {
+    margin-top: 10px;
+    padding: 8px 10px 6px;
+  }
+
+  html[data-theme="new"] .temperature-chart-canvas {
+    height: 130px;
+  }
+}
+
+/* Four across, two rows: eight tiles twice the width of the six-across
+   packing. Two across would be roomier still, but four extra rows push
+   the card - and the chart under it - off a 1080p screen. The drivers
+   are appended last, so the two of them share the bottom row. */
+html[data-theme="new"] .temperature-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+html[data-theme="new"] .temperature-grid > .temperature-card {
+  grid-column: auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* A missing translation shows the raw key, which is one long token; keep
+   it inside its tile instead of bleeding over the neighbour. */
+html[data-theme="new"] .temperature-grid > .temperature-card .temperature-card-head > strong,
+html[data-theme="new"] .temperature-grid > .temperature-card .temperature-readonly > small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ENHANCED_2_GCODE_VIEWER_V1 */
+.gcode-page {
+  display: flex;
+  gap: 12px;
+  align-items: stretch;
+  /* The list scrolls inside the card; the page itself never does, so the
+     plate is on screen the moment a file opens. */
+  height: calc(100vh - 162px);
+  min-height: 380px;
+  padding-top: 6px;
+  overflow: hidden;
+}
+
+.gcode-files {
+  flex: 0 0 300px;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  max-height: 100%;
+  padding: 10px;
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 10px;
+  background: rgba(128, 128, 128, .04);
+}
+
+.gcode-files-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gcode-files-head h2 {
+  margin: 0;
+  font-size: .8rem;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  opacity: .85;
+}
+
+.gcode-icon-btn {
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.gcode-file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gcode-file-list button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: .78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.gcode-file-list button:hover { background: rgba(128, 128, 128, .12); }
+
+.gcode-file-list button.active {
+  border-color: #4fd0c0;
+  background: rgba(79, 208, 192, .12);
+}
+
+.gcode-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gcode-file-meta {
+  flex: 0 0 auto;
+  font-size: .7rem;
+  opacity: .6;
+}
+
+.gcode-view {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gcode-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gcode-title {
+  flex: 1 1 200px;
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: .8rem;
+  opacity: .9;
+}
+
+.gcode-select,
+.gcode-btn {
+  padding: 4px 8px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: .74rem;
+  cursor: pointer;
+}
+
+.gcode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: .72rem;
+  opacity: .9;
+}
+
+.gcode-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 10px;
+  overflow: hidden;
+  background: #0c1114;
+}
+
+.gcode-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  /* style.css caps every canvas at 1024px for the webcam tiles. */
+  max-width: none;
+}
+
+.gcode-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 16px;
+  font-size: .85rem;
+  text-align: center;
+}
+
+.gcode-layers {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(10, 15, 18, .72);
+  font-size: .72rem;
+}
+
+.gcode-layers input[type="range"] { flex: 1 1 auto; min-width: 60px; }
+
+.gcode-layer-label {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  opacity: .9;
+}
+
+.gcode-stats {
+  position: absolute;
+  top: 10px;
+  right: 12px;
+  font-size: .68rem;
+  opacity: .6;
+}
+
+/* ENHANCED_2_TIMELAPSE_V1 */
+.tl-page {
+  padding-top: 6px;
+}
+
+.tl-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: calc(100vh - 170px);
+  min-height: 360px;
+  padding: 12px 14px;
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 10px;
+  background: rgba(128, 128, 128, .04);
+}
+
+.tl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tl-head h2 {
+  margin: 0;
+  font-size: .82rem;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  opacity: .85;
+}
+
+.tl-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tl-search {
+  width: 220px;
+  padding: 5px 9px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, .18);
+  color: inherit;
+  font-size: .78rem;
+}
+
+.tl-total {
+  font-size: .72rem;
+  opacity: .7;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-btn {
+  padding: 4px 9px;
+  border: 1px solid rgba(128, 128, 128, .35);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: .74rem;
+  cursor: pointer;
+}
+
+.tl-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.tl-danger:not(:disabled) {
+  border-color: rgba(220, 90, 90, .55);
+  color: #e08a8a;
+}
+
+.tl-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.tl-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: .78rem;
+}
+
+.tl-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 7px 10px;
+  background: #10171b;
+  border-bottom: 1px solid rgba(128, 128, 128, .28);
+  font-weight: 600;
+  font-size: .72rem;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  opacity: .8;
+  text-align: left;
+}
+
+.tl-table tbody td {
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(128, 128, 128, .12);
+}
+
+.tl-table tbody tr:hover { background: rgba(128, 128, 128, .08); }
+
+.tl-table tbody tr.active { background: rgba(79, 208, 192, .12); }
+
+.tl-check { width: 34px; }
+
+.tl-size {
+  width: 110px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  opacity: .8;
+}
+
+.tl-date {
+  width: 190px;
+  opacity: .75;
+  font-variant-numeric: tabular-nums;
+}
+
+.tl-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tl-name:hover { color: #4fd0c0; }
+
+.tl-empty { padding: 14px 10px; }
+
+.tl-player {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, .72);
+}
+
+.tl-player-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(1100px, 100%);
+  padding: 12px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 10px;
+  background: #0c1114;
+}
+
+.tl-player-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: .78rem;
+  overflow: hidden;
+}
+
+.tl-player-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-player video {
+  width: 100%;
+  max-height: 70vh;
+  background: #000;
+  border-radius: 6px;
+}
+
+.tl-thumb-col {
+  width: 84px;
+  padding-right: 0;
+}
+
+.tl-thumb {
+  display: block;
+  width: 64px;
+  height: 36px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: #000;
+}
+
+.tl-thumb-empty {
+  border: 1px dashed rgba(128, 128, 128, .3);
+  background: transparent;
+}
+
+/* --- machine tab: config files, endstops, MCU links --------------------- */
+.mc-page { padding: 12px 14px 24px; }
+
+.mc-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 1100px) {
+  .mc-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.mc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 10px;
+  background: rgba(128, 128, 128, .04);
+}
+
+.mc-card h2 { margin: 0; font-size: 1rem; }
+
+.mc-card h3 {
+  margin: 0 0 4px;
+  font-size: .74rem;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.mc-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mc-tools { display: flex; align-items: center; gap: 6px; }
+.mc-file-input { display: none; }
+
+.mc-crumbs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  font-size: .76rem;
+}
+
+.mc-crumb {
+  border: 0;
+  background: transparent;
+  color: #4fd0c0;
+  font-size: .76rem;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.mc-crumb.active { color: inherit; cursor: default; }
+.mc-sep { color: rgba(128, 128, 128, .6); }
+
+.mc-table { width: 100%; border-collapse: collapse; font-size: .78rem; }
+
+.mc-table thead th {
+  padding: 6px 8px;
+  text-align: left;
+  font-weight: 500;
+  color: var(--muted);
+  border-bottom: 1px solid rgba(128, 128, 128, .28);
+}
+
+.mc-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid rgba(128, 128, 128, .12);
+}
+
+.mc-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: .78rem;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-name:hover { color: #4fd0c0; }
+.mc-name.dir { color: #e0c07a; }
+.mc-icon { display: inline-block; width: 10px; opacity: .8; }
+
+.mc-actions-col { width: 88px; }
+.mc-actions { text-align: right; white-space: nowrap; }
+.mc-actions .tl-btn { margin-left: 4px; }
+
+.mc-side { display: flex; flex-direction: column; gap: 12px; }
+
+.mc-endstops { display: flex; gap: 8px; }
+
+.mc-endstop {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 66px;
+  padding: 8px 12px;
+  border: 1px solid rgba(128, 128, 128, .28);
+  border-radius: 8px;
+}
+
+.mc-endstop b { font-size: .8rem; }
+.mc-endstop em { font-style: normal; font-size: .68rem; color: var(--muted); }
+.mc-endstop.hit { border-color: rgba(79, 208, 192, .6); }
+.mc-endstop.hit em { color: #4fd0c0; }
+
+.mc-mcu { width: 100%; border-collapse: collapse; font-size: .74rem; }
+
+.mc-mcu th,
+.mc-mcu td {
+  padding: 5px 6px;
+  text-align: left;
+  border-bottom: 1px solid rgba(128, 128, 128, .12);
+}
+
+.mc-mcu th { color: var(--muted); font-weight: 500; }
+
+.mc-editor {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, .72);
+}
+
+.mc-editor-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(1000px, 100%);
+  height: min(78vh, 820px);
+  padding: 12px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 10px;
+  background: #0c1114;
+}
+
+.mc-editor-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: .78rem;
+  overflow: hidden;
+}
+
+.mc-editor-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mc-editor-tools { margin-left: auto; display: flex; gap: 6px; }
+
+.mc-dirty {
+  padding: 1px 8px;
+  border: 1px solid rgba(224, 192, 122, .45);
+  border-radius: 999px;
+  font-size: .68rem;
+  color: #e0c07a;
+}
+
+.mc-editor-text {
+  flex: 1 1 auto;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid rgba(128, 128, 128, .3);
+  border-radius: 8px;
+  background: #080c0e;
+  color: #d6e2e8;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .76rem;
+  line-height: 1.45;
+  resize: none;
+}

@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to the MultiACE Enhanced web interface.
+The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
+covers only what Enhanced adds on top of it.
+
+## 1.99-enhanced.2 — 2026-12-07
+
+### Added
+
+- **Machine tab** — the last Fluidd page the enhanced web was missing, so the printer can
+  be run without opening Mainsail or Fluidd at all:
+  - Config file browser for `printer_data/config`: folders, sizes, modification dates,
+    breadcrumb navigation, in-page editor with an unsaved-changes marker.
+  - Upload, download and delete for single files. Every write or delete keeps a
+    `<name>.bak-<timestamp>` copy beside the original first, writes go through a temp
+    file + fsync (no NUL-filled files after a power cut), and Klipper is never restarted
+    automatically - the banner asks for a reload instead.
+  - Path safety: requests are confined to the config directory; `..` segments and
+    symlinks that point outside are refused.
+  - Endstop card (X/Y/Z triggered/open) and the homed-axes line.
+  - MCU link table: name, firmware version, awake load, clock frequency, invalid bytes
+    and retransmits per MCU (`mcu`, `mcu e0`..`e3`).
+- Logs for Klipper, Moonraker, Spoolman and the web service were already in the
+  diagnostics tab and are unchanged.
+
+## 1.99-enhanced.1 — 2026-12-06
+
+First packaged release. Base: multiACE 1.99 (upstream `main` at `a0e9ddf`), verified on
+PAXX 2.1.2 rolling `258e4ac` with one ACE Pro Gen1.
+
+### Added
+
+- **G-code viewer tab** — lists the printer's g-code files, renders the toolpath in the
+  browser (no server-side slicer), layer range sliders, tool colours, travel and plate
+  toggles. The page is pinned to the window and the camera frames the plate against the
+  real canvas size, so the model is on screen the moment a file opens.
+- **Timelapse tab** — Moonraker's `timelapse` folder, videos only (the stills
+  moonraker-timelapse writes become row thumbnails), search, multi-select delete and an
+  in-page player that seeks through the file with HTTP Range.
+- **Driver temperatures** — TMC2209/2240/5160 objects are discovered from Moonraker; each
+  driver that reports a sensor gets a tile and a line on the temperature chart. Drivers
+  without a sensor (Z on this machine) get no tile.
+- **Temperature history chart** — bed, nozzle, chamber and driver lines over the last
+  20 minutes, sampled every 5 s.
+
+### Changed
+
+- Temperature tiles pack four across, one tile per heater/driver.
+- The control tab fits a 1080p window without scrolling: camera, print centre, console,
+  temperature and motion cards share a three-column grid.
+
+### Fixed
+
+- Driver tiles were drawn twice when the state poll and the print-control call both
+  reached the discovery before Moonraker answered.
+- A reload while the G-code or Timelapse tab was open left the list empty.
+- `en.json` lost the Enhanced tab names when upstream restructured its catalogue; the
+  English and Turkish catalogues are now merged key by key against upstream 1.99.
+
+## Notes
+
+- The Turkish catalogue (`multiace/i18n/tr.json`) is the one part of this work that was
+  sent upstream and merged ([PR #298](https://github.com/decay71/multiACE/pull/298)).
+  Everything else in this repository is Enhanced-only.
+- This is not an official multiACE or Snapmaker build. Version strings, the banner and
+  the issue tracker are ours, so problems land here and not with the upstream authors.
