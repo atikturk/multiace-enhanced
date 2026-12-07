@@ -642,11 +642,15 @@
                           stroke="rgba(0,0,0,.10)" stroke-width="1.1"/>
                   </g>
                   </g>
+                  <!-- Rim on the coil edge: the shade darkens it, and on a
+                       black or grey spool the level would vanish without it. -->
+                  <circle :r="sceneWindingR(ace.idx, slot)" fill="none"
+                          stroke="rgba(255,255,255,.30)" stroke-width="1.2"
+                          class="e2-scene-coil-edge"/>
                   <circle r="10" fill="#151a1e" stroke="#4a565e" stroke-width="1.4"/>
                   <rect x="-3" y="-8.5" width="6" height="4" rx="1" fill="#6d7a84"/>
                   <text class="e2-scene-slot" y="-50">{{ dispIdx(slot.idx) }}</text>
-                  <text class="e2-scene-mat" y="60">{{ slot.material
-                    || (slot.state === 'empty' ? t('ui.common.empty') : '') }}</text>
+                  <text class="e2-scene-mat" y="60">{{ sceneSlotLabel(ace, slot) }}</text>
                 </g>
               </svg>
             </div>

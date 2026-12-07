@@ -4,6 +4,15 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.7 — 2026-12-07
+
+### Changed
+
+- **Coil rim.** A thin light line traces the coil edge, so the level stays readable on
+  black and grey filament, where the shade used to swallow it.
+- **Fill percentage under each spool.** The material line now reads `PLA · 26 %`, taken
+  from the same bound spool weight the tiles show in grams.
+
 ## 1.99-enhanced.6 — 2026-12-07
 
 ### Changed
