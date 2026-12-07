@@ -5,7 +5,7 @@ An enhanced web interface and engine tuning for **Snapmaker U1** printers runnin
 open Mainsail or Fluidd for — file manager, machine configuration, logs, timelapse,
 G-code preview — are served by the printer itself, in one page.
 
-**Current release: `1.99-enhanced.3`** — tested on PAXX 2.1.2 rolling `258e4ac` with a
+**Current release: `1.99-enhanced.4`** — tested on PAXX 2.1.2 rolling `258e4ac` with a
 single ACE Pro (Gen1). One ACE, four slots, four toolheads.
 
 ## Install
@@ -92,6 +92,7 @@ The Machine tab edits files under `printer_data/config`:
 
 See [CHANGELOG.md](CHANGELOG.md). Highlights:
 
+- `1.99-enhanced.4` — spool strands travel with a highlight band, forward on load and back on unload.
 - `1.99-enhanced.3` — the spool turns while filament loads or unloads.
 - `1.99-enhanced.2` — Machine tab (config files, endstops, MCU links).
 - `1.99-enhanced.1` — G-code viewer, timelapse, driver temperatures, temperature chart,

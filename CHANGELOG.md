@@ -4,6 +4,18 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.4 — 2026-12-07
+
+### Fixed
+
+- **Spool turn direction restored.** The strands on this spool run vertically, so the
+  sideways travel is the correct motion; `1.99-enhanced.3` had switched it to a vertical
+  scroll and read as the texture jumping. Sideways travel is back, forward on load and
+  backward on unload.
+- **A highlight band now sweeps across the spool body** in the same direction as the
+  strands. On a flat icon this is what sells a turning cylinder rather than a sliding
+  texture; it loops seamlessly at any spool size and is skipped under reduced motion.
+
 ## 1.99-enhanced.3 — 2026-12-07
 
 ### Changed

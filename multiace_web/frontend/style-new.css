@@ -2503,70 +2503,107 @@ html[data-theme="new"]
 }
 
 
-/* ENHANCED_2_SPOOL_ROTATION_V3 */
+/* ENHANCED_2_SPOOL_ROTATION_V4 */
 
-/* The spool icon is a side view: flanges left and right, the winding
-   between them. A turning spool therefore reads as horizontal winding
-   lines travelling vertically - the V2 sideways drift looked like the
-   texture sliding, not the spool turning. Loading turns it forward
-   (surface moves down), unloading turns it back. */
+/* The winding on this spool runs vertically, so a turn is drawn as those
+   strands travelling sideways: forward while loading, backward while
+   unloading. On top of the strands a soft highlight travels across the
+   body at the same speed, which is what turns a sliding texture into a
+   turning cylinder. */
 html[data-theme="new"]
 .nt-spool.e2-spool-loading .nt-fill,
 html[data-theme="new"]
 .nt-spool.e2-spool-unloading .nt-fill {
-    background-image:
-        repeating-linear-gradient(180deg,
-            rgba(0,0,0,.40) 0 1px,
-            rgba(255,255,255,.07) 1px 2px,
-            transparent 2px 5px),
-        repeating-linear-gradient(180deg,
-            rgba(0,0,0,.20) 0 1px,
-            transparent 1px 9px),
-        linear-gradient(90deg,
-            rgba(0,0,0,.28),
-            rgba(255,255,255,.16) 45%,
-            rgba(0,0,0,.24));
-    background-size: 100% 5px, 100% 9px, 100% 100%;
-    background-repeat: repeat-y, repeat-y, no-repeat;
-    background-position: 0 0, 0 0, 0 0;
+    position: relative;
+    background-size: 12px 100%, 12px 100%, 100% 100%;
+    background-repeat: repeat-x, repeat-x, no-repeat;
     will-change: background-position;
+}
+
+/* Highlight band: its own width is 200% of the spool, the pattern repeats
+   every 50% of that width - exactly one spool width - so a -50% shift is
+   one full turn and loops without a seam at any spool size. */
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill::after,
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 200%;
+    pointer-events: none;
+    background: repeating-linear-gradient(
+        90deg,
+        transparent 0 20%,
+        rgba(255,255,255,.18) 24%,
+        rgba(255,255,255,.36) 27%,
+        rgba(255,255,255,.18) 30%,
+        transparent 34% 50%
+    );
 }
 
 /* Yükleme: makara öne döner. */
 html[data-theme="new"]
 .nt-spool.e2-spool-loading .nt-fill {
-    animation: e2-spool-forward 1.1s linear infinite;
+    animation: e2-spool-forward 1.6s linear infinite;
+}
+
+html[data-theme="new"]
+.nt-spool.e2-spool-loading .nt-fill::after {
+    animation: e2-spool-turn 1.6s linear infinite;
 }
 
 /* Boşaltma: makara geri döner. */
 html[data-theme="new"]
 .nt-spool.e2-spool-unloading .nt-fill {
-    animation: e2-spool-reverse 1.1s linear infinite;
+    animation: e2-spool-reverse 1.6s linear infinite;
+}
+
+html[data-theme="new"]
+.nt-spool.e2-spool-unloading .nt-fill::after {
+    animation: e2-spool-turn-back 1.6s linear infinite;
 }
 
 @keyframes e2-spool-forward {
-    from { background-position: 0 0,    0 0,   0 0; }
-    to   { background-position: 0 10px, 0 9px, 0 0; }
+    from { background-position: 0 0, 0 0, 0 0; }
+    to   { background-position: 36px 0, 36px 0, 0 0; }
 }
 
 @keyframes e2-spool-reverse {
-    from { background-position: 0 10px, 0 9px, 0 0; }
-    to   { background-position: 0 0,    0 0,   0 0; }
+    from { background-position: 0 0, 0 0, 0 0; }
+    to   { background-position: -36px 0, -36px 0, 0 0; }
 }
 
-/* A faint sheen sweeping with the winding sells the turn on dark spools. */
+/* The band travels the same way as the strands, otherwise the surface
+   looks like it is moving in two directions at once. */
+@keyframes e2-spool-turn {
+    from { transform: translateX(-50%); }
+    to   { transform: translateX(0); }
+}
+
+@keyframes e2-spool-turn-back {
+    from { transform: translateX(0); }
+    to   { transform: translateX(-50%); }
+}
+
 html[data-theme="new"]
 .nt-spool.e2-spool-loading .nt-fill,
 html[data-theme="new"]
 .nt-spool.e2-spool-unloading .nt-fill {
-    filter: brightness(1.1);
+    filter: brightness(1.06);
 }
 
 @media (prefers-reduced-motion: reduce) {
     html[data-theme="new"]
     .nt-spool.e2-spool-loading .nt-fill,
     html[data-theme="new"]
-    .nt-spool.e2-spool-unloading .nt-fill {
+    .nt-spool.e2-spool-unloading .nt-fill,
+    html[data-theme="new"]
+    .nt-spool.e2-spool-loading .nt-fill::after,
+    html[data-theme="new"]
+    .nt-spool.e2-spool-unloading .nt-fill::after {
         animation: none !important;
         will-change: auto;
     }
