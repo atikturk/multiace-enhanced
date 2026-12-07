@@ -53,9 +53,20 @@ language setting.
 
 ## Screenshots
 
-![MultiACE Enhanced Web — ACE Pro Gen1 panel](docs/screenshots/multiace-enhanced-web-ace-gen1.png)
+![Panel — ACE slots, toolheads and filament state](docs/screenshots/01-panel.png)
 
-*Live development printer, one ACE Pro (Gen1).*
+*Panel: ACE slots, toolheads, filament colours and load/unload.*
+
+| | |
+|---|---|
+| **Control centre** — camera, console, temperatures and a 20-minute chart<br>![](docs/screenshots/02-control.png) | **Macros** — every macro on the printer, grouped and searchable<br>![](docs/screenshots/03-macros.png) |
+| **History** — past prints with filament and duration<br>![](docs/screenshots/04-history.png) | **G-code viewer** — toolpath, layers, tool colours, travel and plate<br>![](docs/screenshots/05-gcode.png) |
+| **Timelapse** — recordings with covers, search and an in-page player<br>![](docs/screenshots/06-timelapse.png) | **Spoolman** — loaded spools and their slot mapping<br>![](docs/screenshots/07-spoolman-dashboard.png) |
+| **Spoolman inventory** — full spool list, search and sync<br>![](docs/screenshots/08-spoolman-manager.png) | **Settings** — mode, Quad Replenish, Orca profile helper<br>![](docs/screenshots/09-settings.png) |
+| **Diagnostics & logs** — host load, MCU versions, services, log viewer<br>![](docs/screenshots/10-diagnostics.png) | **Calibration** — bowden path per MMU slot<br>![](docs/screenshots/11-calibration.png) |
+| **Machine** — config files, endstops and MCU link health<br>![](docs/screenshots/12-machine.png) | |
+
+*All screenshots from the development printer (one ACE Pro Gen1, Turkish UI).*
 
 ## Compatibility
 
