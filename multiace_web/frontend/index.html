@@ -626,7 +626,9 @@
                   <circle r="40" fill="#39434b"/>
                   <circle r="40" fill="none" stroke="#5d6c76" stroke-width="1.5"/>
                   <circle r="34" fill="#20272c"/>
-                  <circle r="31" :fill="gaugeColor(slot.color)" class="e2-scene-wind"/>
+                  <circle :r="sceneWindingR(ace.idx, slot)"
+                          :fill="gaugeColor(slot.color)" class="e2-scene-wind"/>
+                  <g :transform="'scale(' + (sceneWindingR(ace.idx, slot) / 31) + ')'">
                   <g class="e2-scene-rot">
                     <circle r="31" :fill="'url(#e2-scene-shade-' + ace.idx + ')'"/>
                     <path d="M0 -31 A31 31 0 0 1 21.9 -21.9" fill="none"
@@ -638,6 +640,7 @@
                           stroke="rgba(0,0,0,.10)" stroke-width="1.1"/>
                     <line x1="0" y1="0" x2="-26.8" y2="15.5"
                           stroke="rgba(0,0,0,.10)" stroke-width="1.1"/>
+                  </g>
                   </g>
                   <circle r="10" fill="#151a1e" stroke="#4a565e" stroke-width="1.4"/>
                   <rect x="-3" y="-8.5" width="6" height="4" rx="1" fill="#6d7a84"/>

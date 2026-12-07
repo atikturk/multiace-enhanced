@@ -2692,6 +2692,13 @@ createApp({
       const p = spoolPct(spoolForSlot(aceIdx, slot.idx));
       return p === null ? 100 : p;
     }
+    // Winding radius for the ACE scene: a nearly empty spool shows a thin
+    // coil on a wide hub, a full one reaches the flange. Kept above the hub
+    // radius so the coil never disappears behind it.
+    function sceneWindingR(aceIdx, slot) {
+      const p = Math.max(0, Math.min(100, slotGaugePct(aceIdx, slot)));
+      return 12 + 19 * (p / 100);
+    }
     function slotGaugeLabel(aceIdx, slot) {
       if (!slot || slot.state === "empty") return "";
       const p = spoolPct(spoolForSlot(aceIdx, slot.idx));
@@ -12939,7 +12946,7 @@ createApp({
       calibrationVerifyValues,
       panelMode, panelAce, panelAceIdx, panelSlotHead, panelPages, panelPage, panelPageId, panelFeederHeads, setPanelPage,
       enhancedWireFill, panelSlotHeadLoaded, panelSlotActive, panelSlotLabel, panelSlotOp,
-      panelMini, fullUiHref, uiTheme, uiThemeChoice, uiLight, setUiTheme, aceScene, toggleAceScene, spoolPct, gaugeColor, thSettingsOpen, slotGaugePct, slotGaugeLabel, headGaugePct, headGaugeText,
+      panelMini, fullUiHref, uiTheme, uiThemeChoice, uiLight, setUiTheme, aceScene, toggleAceScene, sceneWindingR, spoolPct, gaugeColor, thSettingsOpen, slotGaugePct, slotGaugeLabel, headGaugePct, headGaugeText,
       slotTitle, switchAce, loadSlot, slotIsEmpty, aceFlashEngine, aceHasDryer, aceHasDecoder, loadFeederHead, slotLoadedInHead, loadAll, unloadHead, unloadAll, ejectSlot, ejectAll, ejectSpools, ejectLocked, setEjectLock, PF_OPTION_KEYS, pfOptionShown, pfOptionToggle, pfSensToggle, cancelUnloadAll, anyUnloading, setHeadManual, setHeadFeeder, setHeadAce, headToggle, headSelect, aceOptionsForHead, headAceOf, aceProtoTitle, unitDriverLabel, assignUnit, forgetUnit, renameUnit, locateUnit, devNameValue, devNameInput, devNameCommit, deviceStatus, deviceDriver, driverOnlyActive, driverToggle, driverNote, driversRestartNeeded, perAceCount, aceCfwTitle, visibleAces, unwiredAces, gridAces, openHeadPicker, isToolheadOccupied, slotHeadHasNoAce, needsReload, toolheadOps, bgEnabledFor, multiBgPossible, setBgHead, bgMode, setBgMode, setBgInitial, setPickupCleaning, setConfirmCommands, setRememberFilament, setPaSync, setAutoDry, autoDryValue, autoDryInput, autoDryCommit, autoDryPairInvalid, autoDryFieldError, autoDryEnable, autoDrySetMaster, autoDryMasters, spoolmanUrl, spoolmanBusy, spoolmanStatusText, saveSpoolmanUrl, setSpoolmanAuto, spoolmanSync,
       spoolmanConnected, spoolmanUrlSet, setSpoolMode, smQuery, smRows, smError, smBusy, smOpen, smSearchDebounced, smAdopt,
       smPing, smPingInfo, spoolmanPing, spoolQuery, smPick, smPickTarget, smAdoptStaged,

@@ -4,6 +4,15 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.6 — 2026-12-07
+
+### Changed
+
+- **The coil shrinks as the spool empties.** The winding radius in the ACE scene now
+  follows the bound spool's remaining weight: a full spool reaches the flange, a nearly
+  empty one is a thin ring on a wide hub. Unknown weight draws full; an empty slot shows
+  the bare hub. The box stops being decoration and reads as a level gauge.
+
 ## 1.99-enhanced.5 — 2026-12-07
 
 ### Added
