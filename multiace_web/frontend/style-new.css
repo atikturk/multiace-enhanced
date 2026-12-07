@@ -2503,45 +2503,63 @@ html[data-theme="new"]
 }
 
 
-/* ENHANCED_2_SPOOL_ROTATION_V2 */
+/* ENHANCED_2_SPOOL_ROTATION_V3 */
 
-/* Makara yan destekleri sabit, filament sarımları hareketli. */
+/* The spool icon is a side view: flanges left and right, the winding
+   between them. A turning spool therefore reads as horizontal winding
+   lines travelling vertically - the V2 sideways drift looked like the
+   texture sliding, not the spool turning. Loading turns it forward
+   (surface moves down), unloading turns it back. */
 html[data-theme="new"]
 .nt-spool.e2-spool-loading .nt-fill,
 html[data-theme="new"]
 .nt-spool.e2-spool-unloading .nt-fill {
-    background-size: 12px 100%, 12px 100%, 100% 100%;
-    background-repeat: repeat-x, repeat-x, no-repeat;
+    background-image:
+        repeating-linear-gradient(180deg,
+            rgba(0,0,0,.40) 0 1px,
+            rgba(255,255,255,.07) 1px 2px,
+            transparent 2px 5px),
+        repeating-linear-gradient(180deg,
+            rgba(0,0,0,.20) 0 1px,
+            transparent 1px 9px),
+        linear-gradient(90deg,
+            rgba(0,0,0,.28),
+            rgba(255,255,255,.16) 45%,
+            rgba(0,0,0,.24));
+    background-size: 100% 5px, 100% 9px, 100% 100%;
+    background-repeat: repeat-y, repeat-y, no-repeat;
+    background-position: 0 0, 0 0, 0 0;
     will-change: background-position;
 }
 
-/* Yükleme */
+/* Yükleme: makara öne döner. */
 html[data-theme="new"]
 .nt-spool.e2-spool-loading .nt-fill {
-    animation: e2-spool-forward 1.6s linear infinite;
+    animation: e2-spool-forward 1.1s linear infinite;
 }
 
-/* Boşaltma */
+/* Boşaltma: makara geri döner. */
 html[data-theme="new"]
 .nt-spool.e2-spool-unloading .nt-fill {
-    animation: e2-spool-reverse 1.6s linear infinite;
+    animation: e2-spool-reverse 1.1s linear infinite;
 }
 
 @keyframes e2-spool-forward {
-    from { background-position: 0 0, 0 0, 0 0; }
-    to   { background-position: 36px 0, 36px 0, 0 0; }
+    from { background-position: 0 0,    0 0,   0 0; }
+    to   { background-position: 0 10px, 0 9px, 0 0; }
 }
 
 @keyframes e2-spool-reverse {
-    from { background-position: 0 0, 0 0, 0 0; }
-    to   { background-position: -36px 0, -36px 0, 0 0; }
+    from { background-position: 0 10px, 0 9px, 0 0; }
+    to   { background-position: 0 0,    0 0,   0 0; }
 }
 
+/* A faint sheen sweeping with the winding sells the turn on dark spools. */
 html[data-theme="new"]
 .nt-spool.e2-spool-loading .nt-fill,
 html[data-theme="new"]
 .nt-spool.e2-spool-unloading .nt-fill {
-    filter: brightness(1.12);
+    filter: brightness(1.1);
 }
 
 @media (prefers-reduced-motion: reduce) {

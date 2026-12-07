@@ -4,6 +4,19 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.3 — 2026-12-07
+
+### Changed
+
+- **The spool now turns while filament moves.** During a load the winding travels one
+  way, during an unload the other way, so the panel reads like the ACE is actually
+  pulling filament off a turning spool instead of sliding a pattern sideways. The
+  spool icon is a side view (flanges left and right), so rotation is drawn as
+  horizontal winding lines travelling vertically; the previous effect moved the
+  texture horizontally and looked like a sliding texture.
+- Loop is 1.1 s, opposite directions for load and unload, and the animation is skipped
+  when the system asks for reduced motion.
+
 ## 1.99-enhanced.2 — 2026-12-07
 
 ### Added
