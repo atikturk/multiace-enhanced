@@ -560,6 +560,15 @@ def _parse_state(status: dict) -> dict:
                 }
 
             override = _override_for(i, s)
+            # A label saved back from the printer's own report (unknown
+            # brand -> 'Generic', unknown sub-type -> 'Basic') froze that
+            # guess in front of a readable tag, so the dialog showed
+            # 'Basic' while the chip said 'Siyah'. Such a label carries no
+            # correction; drop it and let the tag speak.
+            if (override is not None and rfid_data is not None
+                    and not is_empty
+                    and _override_hides_tag(override, rfid_data)):
+                override = None
             loaded_t = loaded_by_source.get((i, s))
             # Identity precedence: Override > RFID > (only if loaded into a
             # head) job config > none. `source` exposes provenance to the UI
@@ -8455,6 +8464,37 @@ def _override_for(ace: int, slot: int) -> dict | None:
     if not mat and not col:
         return None
     return o
+
+
+#: Values the printer itself fills in when it does not know the real one.
+_FALLBACK_IDENTITY = {"", "basic", "generic"}
+
+
+def _override_hides_tag(override: dict, rfid_data: dict) -> bool:
+    """True when a saved label only repeats the firmware's fallback and a
+    live tag read carries a real value the label would hide.
+
+    'Basic' and 'Generic' are what the printer substitutes for a sub-type
+    or brand it does not recognise; saving that back as a label froze the
+    guess in front of the chip. A label that corrects the tag (a real
+    sub-type such as 'Matte', a real brand) is kept."""
+    def _low(v):
+        return str(v or "").strip().lower()
+
+    ov_sub, tag_sub = _low(override.get("subtype")), _low(rfid_data.get("subtype"))
+    ov_brand = _low(override.get("brand"))
+    tag_brand = _low(rfid_data.get("brand"))
+    sub_is_fallback = (
+        ov_sub in _FALLBACK_IDENTITY
+        and tag_sub not in _FALLBACK_IDENTITY)
+    # Brand alone: only when the label says nothing extra about the
+    # sub-type either, so a real sub-type correction is never lost.
+    brand_is_fallback = (
+        ov_brand in _FALLBACK_IDENTITY
+        and tag_brand not in _FALLBACK_IDENTITY
+        and (not ov_sub or ov_sub == tag_sub))
+    return bool(sub_is_fallback or brand_is_fallback)
+
 
 def _track_unload_clears(head_source: dict) -> None:
     """Compare current head_source against last seen state. When a

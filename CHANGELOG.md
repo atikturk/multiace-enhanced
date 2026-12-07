@@ -4,6 +4,17 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.8 — 2026-12-07
+
+### Fixed
+
+- **A saved slot label no longer hides the tag.** When the printer did not know a
+  brand or a sub-type it filled in `Generic` / `Basic`. Saving that dialog wrote the
+  guess back as a slot label, and the label then sat in front of a readable chip: the
+  dialog showed `Basic` while the tag said `Siyah`. A label that only repeats the
+  printer's fallback is now ignored when a live tag read carries a real value. A
+  deliberate correction (a real brand, a real sub-type such as `Matte`) still wins.
+
 ## 1.99-enhanced.7 — 2026-12-07
 
 ### Changed
