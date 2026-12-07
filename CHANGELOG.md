@@ -4,6 +4,19 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.5 — 2026-12-07
+
+### Added
+
+- **The ACE is drawn as a box with round spools.** Four round spools sit under a
+  translucent lid, with slot numbers above and the material underneath. Round spools
+  can turn about their own axis, so loading spins them forward and unloading spins them
+  backward for real; a ring pulses around the spool while it moves. Click a spool to
+  open the picker, exactly like a tile.
+- The scene sits above the slot tiles, which keep the weight, badge and Load/Eject
+  detail; their spool art is hidden while the scene is on so the card does not grow.
+- Toggle is the ▣ button in the MMU header and is remembered per browser. Default on.
+
 ## 1.99-enhanced.4 — 2026-12-07
 
 ### Fixed

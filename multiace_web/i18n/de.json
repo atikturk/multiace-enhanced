@@ -203,7 +203,8 @@
       "reader_counts_hint": "SpoolLink hat die Spule aufgeloest (Spoolman #{id}) - SpoolLink/Moonraker zaehlt diesen Kopf",
       "slot_head_no_ace": "Kopf {head} hat keine MMU (Feeder/manuell) - über seinen eigenen Laden-Knopf laden",
       "eject_locked_hint": "Auswerfen gesperrt (Filament-Dialog) - klicken wirft nach Rückfrage trotzdem aus",
-      "eject_all_mmu_hint": "Alle Spulen aus MMU {ace} auswerfen (gespeiste Köpfe werden zuerst entladen, gesperrte Slots bleiben)"
+      "eject_all_mmu_hint": "Alle Spulen aus MMU {ace} auswerfen (gespeiste Köpfe werden zuerst entladen, gesperrte Slots bleiben)",
+      "ace_scene": "3D-Ansicht"
     },
     "config": {
       "ace2_after": "nach ACE 1",

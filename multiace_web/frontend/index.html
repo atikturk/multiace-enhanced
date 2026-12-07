@@ -530,7 +530,8 @@
                    :class="{primary: ace.idx === state.active_device,
                             clickable: ace.idx !== state.active_device && ace.connected !== false && !ace._unwired,
                             offline: ace.connected === false,
-                            unwired: ace._unwired}"
+                            unwired: ace._unwired,
+                            'e2-scene-on': aceScene && uiTheme === 'new'}"
                    @click="!ace._unwired && ace.idx !== state.active_device && ace.connected !== false && switchAce(ace.idx)">
             <div v-if="ace._unwired" class="unwired-tag">{{ t('ui.dashboard.unwired_tag') }}</div>
             <h2>
@@ -562,10 +563,90 @@
                         :class="{active: dryPanelOpen(ace.idx), running: aceDrying(ace)}"
                         @click="toggleDryPanel(ace.idx)"
                         :title="t('ui.dashboard.dryer')">☀</button>
+                <button class="ace-scene-btn" v-if="uiTheme === 'new'"
+                        :class="{active: aceScene}"
+                        @click.stop="toggleAceScene()"
+                        :aria-pressed="aceScene ? 'true' : 'false'"
+                        :title="t('ui.dashboard.ace_scene')">▣</button>
                 <button class="ace-load-all" v-if="state.mode !== 'head'" @click.stop="loadAll(ace.idx)"
                         :disabled="isPrinting" :title="isPrinting ? t('ui.dashboard.blocked_printing') : ''">{{ t('ui.dashboard.load_all') }}</button>
               </span>
             </h2>
+            <!-- ENHANCED_2_ACE_SCENE_V1: the unit drawn as a box with round
+                 spools. A round spool can turn about its own axis, which the
+                 flat tiles cannot, so loading and unloading actually read as
+                 motion. Tiles stay below: they carry the detail the scene
+                 has no room for. -->
+            <div v-if="uiTheme === 'new' && aceScene" class="e2-ace-scene" @click.stop>
+              <svg viewBox="0 56 420 172" preserveAspectRatio="xMidYMid meet">
+                <defs>
+                  <linearGradient :id="'e2-scene-body-' + ace.idx"
+                                  x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="#333c44"/>
+                    <stop offset="1" stop-color="#1b2227"/>
+                  </linearGradient>
+                  <linearGradient :id="'e2-scene-lid-' + ace.idx"
+                                  x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stop-color="rgba(150,200,225,.22)"/>
+                    <stop offset="1" stop-color="rgba(150,200,225,.04)"/>
+                  </linearGradient>
+                  <radialGradient :id="'e2-scene-shade-' + ace.idx"
+                                  cx="0.35" cy="0.3" r="0.8">
+                    <stop offset="0" stop-color="rgba(255,255,255,.22)"/>
+                    <stop offset="0.55" stop-color="rgba(255,255,255,0)"/>
+                    <stop offset="1" stop-color="rgba(0,0,0,.35)"/>
+                  </radialGradient>
+                </defs>
+                <path d="M18 112 h384 a10 10 0 0 1 10 10 v96 a10 10 0 0 1 -10 10 h-384 a10 10 0 0 1 -10 -10 v-96 a10 10 0 0 1 10 -10 z"
+                      :fill="'url(#e2-scene-body-' + ace.idx + ')'"
+                      stroke="#42505a" stroke-width="1.5"/>
+                <path d="M26 112 C 90 64, 330 64, 394 112 L 394 116 C 330 72, 90 72, 26 116 Z"
+                      :fill="'url(#e2-scene-lid-' + ace.idx + ')'"
+                      stroke="rgba(190,225,245,.32)" stroke-width="1.2"/>
+                <g stroke="#4a5761" stroke-width="2" opacity=".75">
+                  <line x1="30" y1="216" x2="60" y2="216"/>
+                  <line x1="66" y1="216" x2="96" y2="216"/>
+                  <line x1="102" y1="216" x2="132" y2="216"/>
+                  <line x1="138" y1="216" x2="168" y2="216"/>
+                </g>
+                <text x="392" y="220" text-anchor="end"
+                      class="e2-scene-brand">ACE {{ dispIdx(ace.idx) }}</text>
+                <g v-for="(slot, i) in ace.slots" :key="'scene-' + slot.idx"
+                   class="e2-scene-spool"
+                   :class="['state-' + slot.state, {
+                     'turn-fwd': slot.state === 'loading'
+                       || panelSlotOp(ace.idx, slot.idx) === 'loading',
+                     'turn-back': slot.state === 'unloading'
+                       || panelSlotOp(ace.idx, slot.idx) === 'unloading',
+                     'is-empty': slot.state === 'empty'}]"
+                   :transform="'translate(' + (78 + i * 88) + ',146)'"
+                   @click="openPicker(ace.idx, slot)"
+                   :title="slotTitle(ace, slot)">
+                  <circle class="e2-scene-ring" r="43"/>
+                  <circle r="40" fill="#39434b"/>
+                  <circle r="40" fill="none" stroke="#5d6c76" stroke-width="1.5"/>
+                  <circle r="34" fill="#20272c"/>
+                  <circle r="31" :fill="gaugeColor(slot.color)" class="e2-scene-wind"/>
+                  <g class="e2-scene-rot">
+                    <circle r="31" :fill="'url(#e2-scene-shade-' + ace.idx + ')'"/>
+                    <path d="M0 -31 A31 31 0 0 1 21.9 -21.9" fill="none"
+                          stroke="rgba(255,255,255,.45)" stroke-width="3.6"
+                          stroke-linecap="round"/>
+                    <line x1="0" y1="0" x2="0" y2="-31"
+                          stroke="rgba(0,0,0,.16)" stroke-width="1.3"/>
+                    <line x1="0" y1="0" x2="26.8" y2="15.5"
+                          stroke="rgba(0,0,0,.10)" stroke-width="1.1"/>
+                    <line x1="0" y1="0" x2="-26.8" y2="15.5"
+                          stroke="rgba(0,0,0,.10)" stroke-width="1.1"/>
+                  </g>
+                  <circle r="10" fill="#151a1e" stroke="#4a565e" stroke-width="1.4"/>
+                  <rect x="-3" y="-8.5" width="6" height="4" rx="1" fill="#6d7a84"/>
+                  <text class="e2-scene-slot" y="-50">{{ dispIdx(slot.idx) }}</text>
+                  <text class="e2-scene-mat" y="60">{{ slot.material
+                    || (slot.state === 'empty' ? t('ui.common.empty') : '') }}</text>
+                </g>
+              </svg>
+            </div>
             <div class="slot-row" @click.stop>
               <div v-for="slot in ace.slots"
                    :key="slot.idx"

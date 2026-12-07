@@ -209,7 +209,8 @@
       "slot_head_no_ace": "Head {head} has no MMU (feeder/manual) - load it with its own Load button",
       "eject_locked_hint": "Eject locked (filament dialog) - click to eject anyway",
       "eject_all_mmu_hint": "Eject every spool of MMU {ace} (heads fed from it are unloaded first, locked slots stay)",
-      "head_loaded": "Filament loaded"
+      "head_loaded": "Filament loaded",
+      "ace_scene": "3D view"
     },
     "config": {
       "ace2_after": "after ACE 1",

@@ -134,7 +134,8 @@
       "snapshots": "耗材快照",
       "save_current": "保存当前状态…",
       "snapshot_name_prompt": "快照名称（A-Z、0-9、_-）：",
-      "snapshot_select_or_new": "选择 / 新建"
+      "snapshot_select_or_new": "选择 / 新建",
+      "ace_scene": "3D 视图"
     },
     "config": {
       "mode": "模式",

@@ -2573,6 +2573,15 @@ createApp({
       } catch (e) { return "new"; }
     })());
     const uiTheme = computed(() => uiThemeChoice.value === "classic" ? "classic" : "new");
+    // Draw the ACE as a box with round spools instead of the slot tiles.
+    // Round spools can actually turn, which the flat tiles cannot.
+    const aceScene = ref((() => {
+      try { return safeStore.getItem("multiace.aceScene") !== "0"; } catch (e) { return true; }
+    })());
+    function toggleAceScene() {
+      aceScene.value = !aceScene.value;
+      try { safeStore.setItem("multiace.aceScene", aceScene.value ? "1" : "0"); } catch (e) {}
+    }
     const uiLight = computed(() => uiThemeChoice.value === "light");
     function setUiTheme(v) {
       uiThemeChoice.value = v === "classic" || v === "light" ? v : "new";
@@ -12930,7 +12939,7 @@ createApp({
       calibrationVerifyValues,
       panelMode, panelAce, panelAceIdx, panelSlotHead, panelPages, panelPage, panelPageId, panelFeederHeads, setPanelPage,
       enhancedWireFill, panelSlotHeadLoaded, panelSlotActive, panelSlotLabel, panelSlotOp,
-      panelMini, fullUiHref, uiTheme, uiThemeChoice, uiLight, setUiTheme, spoolPct, gaugeColor, thSettingsOpen, slotGaugePct, slotGaugeLabel, headGaugePct, headGaugeText,
+      panelMini, fullUiHref, uiTheme, uiThemeChoice, uiLight, setUiTheme, aceScene, toggleAceScene, spoolPct, gaugeColor, thSettingsOpen, slotGaugePct, slotGaugeLabel, headGaugePct, headGaugeText,
       slotTitle, switchAce, loadSlot, slotIsEmpty, aceFlashEngine, aceHasDryer, aceHasDecoder, loadFeederHead, slotLoadedInHead, loadAll, unloadHead, unloadAll, ejectSlot, ejectAll, ejectSpools, ejectLocked, setEjectLock, PF_OPTION_KEYS, pfOptionShown, pfOptionToggle, pfSensToggle, cancelUnloadAll, anyUnloading, setHeadManual, setHeadFeeder, setHeadAce, headToggle, headSelect, aceOptionsForHead, headAceOf, aceProtoTitle, unitDriverLabel, assignUnit, forgetUnit, renameUnit, locateUnit, devNameValue, devNameInput, devNameCommit, deviceStatus, deviceDriver, driverOnlyActive, driverToggle, driverNote, driversRestartNeeded, perAceCount, aceCfwTitle, visibleAces, unwiredAces, gridAces, openHeadPicker, isToolheadOccupied, slotHeadHasNoAce, needsReload, toolheadOps, bgEnabledFor, multiBgPossible, setBgHead, bgMode, setBgMode, setBgInitial, setPickupCleaning, setConfirmCommands, setRememberFilament, setPaSync, setAutoDry, autoDryValue, autoDryInput, autoDryCommit, autoDryPairInvalid, autoDryFieldError, autoDryEnable, autoDrySetMaster, autoDryMasters, spoolmanUrl, spoolmanBusy, spoolmanStatusText, saveSpoolmanUrl, setSpoolmanAuto, spoolmanSync,
       spoolmanConnected, spoolmanUrlSet, setSpoolMode, smQuery, smRows, smError, smBusy, smOpen, smSearchDebounced, smAdopt,
       smPing, smPingInfo, spoolmanPing, spoolQuery, smPick, smPickTarget, smAdoptStaged,
