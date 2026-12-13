@@ -2717,9 +2717,15 @@ createApp({
     // so the line only appears when it actually says something.
     function sceneSlotSub(ace, slot) {
       if (!slot || slot.state === "empty") return "";
-      const line = [subText(slot.brand), subText(slot.subtype)]
+      // A tag whose type field had no room for the brand prefix (20 bytes
+      // shared with material and colour name) carries the brand only in its
+      // p10 field, which the firmware identify never reports - the bound
+      // spool still knows it.
+      const sp = spoolForSlot(ace.idx, slot.idx);
+      const brand = subText(slot.brand) || subText(sp && sp.vendor);
+      const line = [brand, subText(slot.subtype)]
         .filter(Boolean).join(" · ");
-      return line.length > 17 ? line.slice(0, 16) + "…" : line;
+      return line.length > 20 ? line.slice(0, 19) + "…" : line;
     }
     // Toolhead gauge: empty without filament; loaded = the fill level of
     // the spool feeding it (source slot's bound spool, or the head-bound
@@ -6268,7 +6274,8 @@ createApp({
       picker.slot = slot.idx;
       picker.material = (slot.material || "PLA");
       picker.subtype = slot.subtype || "Basic";
-      picker.vendor = slot.brand || "Generic";
+      picker.vendor = slot.brand
+        || ((spoolForSlot(ace.idx, slot.idx) || {}).vendor) || "Generic";
       picker.color = slot.color || "#ffffff";
       // Snapshot of the identity fields at open: savePicker writes an
       // override only when the user actually changed one of them, and

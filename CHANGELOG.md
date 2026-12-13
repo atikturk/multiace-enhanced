@@ -4,6 +4,19 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.10 — 2026-12-13
+
+### Fixed
+
+- **Brand disappeared for tags whose type field carries no brand prefix.**
+  A 20-byte type field cannot hold `Filenta PLA Çikolata` (21 bytes), so the
+  tag now keeps the full colour name (`PLA Çikolata`) and the brand in its own
+  p10 field - which the printer firmware never reports. The scene line and the
+  picker fall back to the bound spool's vendor, so `Filenta · Çikolata` shows
+  again.
+- The scene sub-line truncates at 20 characters instead of 17, so a normal
+  `brand · colour` pair is no longer cut with an ellipsis.
+
 ## 1.99-enhanced.9 — 2026-12-13
 
 ### Added
