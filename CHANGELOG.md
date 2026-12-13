@@ -4,6 +4,21 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 1.99-enhanced.9 — 2026-12-13
+
+### Added
+
+- **Brand and colour under every spool in the ACE scene.** A second row now
+  carries the tag's vendor and colour name (`Snapmaker · Siyah`, `Filenta ·
+  Beyaz`). `Generic` and `Basic` placeholders are dropped, so the row appears
+  only when it says something, and values longer than 17 characters are cut
+  with an ellipsis.
+
+### Changed
+
+- The scene's `ACE n` caption moved from the bottom-right corner to the
+  top-left, where it no longer collides with the fourth slot's new row.
+
 ## 1.99-enhanced.8 — 2026-12-07
 
 ### Fixed
