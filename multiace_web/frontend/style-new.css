@@ -4246,6 +4246,13 @@ html[data-theme="new"] .e2-ace-scene .e2-scene-mat {
     text-anchor: middle;
 }
 
+html[data-theme="new"] .e2-ace-scene .e2-scene-sub {
+    fill: #6b7881;
+    font-size: 8px;
+    letter-spacing: .03em;
+    text-anchor: middle;
+}
+
 html[data-theme="new"] .e2-ace-scene .e2-scene-spool {
     cursor: pointer;
 }

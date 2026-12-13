@@ -609,7 +609,7 @@
                   <line x1="102" y1="216" x2="132" y2="216"/>
                   <line x1="138" y1="216" x2="168" y2="216"/>
                 </g>
-                <text x="392" y="220" text-anchor="end"
+                <text x="26" y="70"
                       class="e2-scene-brand">ACE {{ dispIdx(ace.idx) }}</text>
                 <g v-for="(slot, i) in ace.slots" :key="'scene-' + slot.idx"
                    class="e2-scene-spool"
@@ -651,6 +651,8 @@
                   <rect x="-3" y="-8.5" width="6" height="4" rx="1" fill="#6d7a84"/>
                   <text class="e2-scene-slot" y="-50">{{ dispIdx(slot.idx) }}</text>
                   <text class="e2-scene-mat" y="60">{{ sceneSlotLabel(ace, slot) }}</text>
+                  <text class="e2-scene-sub" y="70"
+                        v-if="sceneSlotSub(ace, slot)">{{ sceneSlotSub(ace, slot) }}</text>
                 </g>
               </svg>
             </div>
