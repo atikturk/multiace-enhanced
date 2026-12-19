@@ -9,7 +9,7 @@ paneli tek pakette yayınlanır. Bu dosya, yeni bir ajan oturumunun **ilk okumas
   `multiace-enhanced-web.tar.gz` (web-only).
 - Kaynak kod: `atikturk/multiACE`, dal `enhanced-1.99`, commit `70a49ca`.
   Geliştirme yazıcısındaki kod bu ağaçla birebir (app.js/index.html/main.py md5 doğrulandı).
-- Geliştirme yazıcısı: `root@lava` (192.168.1.104), PAXX 2.1.2 rolling, bir ACE Pro (Gen1).
+- Geliştirme yazıcısı: `root@lava` (u1ipaddress), PAXX 2.1.2 rolling, bir ACE Pro (Gen1).
   Klipper: `Version 2.01 build=1541df8a`, panel `v2.01+1541df8a`, state ready.
 - Yedek: `/userdata/recovery_packages/MultiACE_Enhanced_v2.01_1541df8a_20261219_175748_FULL_RECOVERY.tar.gz`
   (59 MB, sha256 `7b57fdde…`, manifest PASS).
