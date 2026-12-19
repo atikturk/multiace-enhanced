@@ -5,10 +5,30 @@ An enhanced web interface and engine tuning for **Snapmaker U1** printers runnin
 open Mainsail or Fluidd for — file manager, machine configuration, logs, timelapse,
 G-code preview — are served by the printer itself, in one page.
 
-**Current release: `1.99-enhanced.7`** — tested on PAXX 2.1.2 rolling `258e4ac` with a
-single ACE Pro (Gen1). One ACE, four slots, four toolheads.
+**Current release: `2.01`** — tested on PAXX 2.1.2 rolling `258e4ac` with a single ACE Pro
+(Gen1). One ACE, four slots, four toolheads.
 
-## Install
+Two ways to install: the **full package** (engine, configuration and panel) or the **web
+panel only**. Use the full package on a printer where multiACE is not installed yet.
+
+## Install — full package (engine + panel)
+
+On the printer, as `root` (the U1 ships without sudo):
+
+```sh
+cd /tmp
+curl -fsSLO https://github.com/atikturk/multiace-enhanced/releases/download/v2.01/multiACE-Enhanced-2.01.tar.gz
+curl -fsSLO https://github.com/atikturk/multiace-enhanced/releases/download/v2.01/multiACE-Enhanced-2.01.tar.gz.sha256
+sha256sum -c multiACE-Enhanced-2.01.tar.gz.sha256
+tar xzf multiACE-Enhanced-2.01.tar.gz
+bash multiACE-Enhanced-2.01/install.sh
+```
+
+The installer copies the Klipper modules, merges `extended/ace.cfg` (your values win),
+adds the include to `printer.cfg`, installs the web panel and restarts the web service.
+Reboot the printer, or run `/etc/init.d/S60klipper restart`, to load the new engine.
+
+## Install — web panel only
 
 On the printer, as `root` (the U1 ships without sudo):
 
@@ -71,6 +91,11 @@ language setting.
 ## Compatibility
 
 - **Tested:** PAXX 2.1.2 rolling `258e4ac`, one ACE Pro (Gen1), four toolheads.
+- **Full package:** installs the Klipper modules (`extras/ace*.py`,
+  `kinematics/extruder_ace.py`), merges `extended/ace.cfg`, adds the include to
+  `printer.cfg` and installs the web panel. It does not flash firmware. A printer that
+  already has a platform-managed multiACE (a `.multiace-managed` marker) is left alone;
+  the installer refuses to overwrite it.
 - **Web only:** the installer replaces `/home/lava/multiace_web` and restarts
   `S98multiace-web`. It does not change the ACE engine, Klipper or the firmware.
 - Other firmware builds, multiple ACE units and PAXX 2.0 profiles are **not** validated
@@ -92,6 +117,10 @@ The Machine tab edits files under `printer_data/config`:
 
 See [CHANGELOG.md](CHANGELOG.md). Highlights:
 
+- `2.01` — first full-install package: engine, configuration and panel in one archive;
+  engine hotfix for stock 2.2.0, Turkish catalog synced from the live panel.
+- `1.99-enhanced.10` — brand line survives tags whose type field has no brand prefix.
+- `1.99-enhanced.9` — brand and colour under every spool in the ACE scene.
 - `1.99-enhanced.7` — coil rim and fill percentage under each spool.
 - `1.99-enhanced.6` — the coil shrinks as the spool empties.
 - `1.99-enhanced.5` — the ACE is drawn as a box with round spools that really turn.

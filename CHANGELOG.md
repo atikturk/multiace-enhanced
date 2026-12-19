@@ -4,6 +4,33 @@ All notable changes to the MultiACE Enhanced web interface.
 The base engine is [decay71/multiACE](https://github.com/decay71/multiACE); this file
 covers only what Enhanced adds on top of it.
 
+## 2.01 — 2026-12-19
+
+First full-install release: engine, configuration and web panel in one package.
+
+### Added
+
+- **`multiACE-Enhanced-2.01.tar.gz`** — the complete installable package. One command
+  (`bash install.sh`) copies the Klipper modules, merges `extended/ace.cfg` (existing
+  values win), adds the include to `printer.cfg`, installs the web panel and restarts
+  the web service. Verified on the development printer before publishing.
+
+### Changed
+
+- Engine version **2.01**. Carries the 2.0 backport (tag wait in `LOAD_HEAD`, tipform
+  `loadtemp` ahead of the DB temperature, dryer minutes in the log) and the upstream
+  `#299` sync (`unload_probe_speed`, quieter eject messages at the inlet).
+- Turkish catalog synced from the validated live panel: 50 wording fixes (dashes,
+  two retranslated labels) plus the 2.01 ACE2-Open restore hint.
+
+### Fixed
+
+- `MOVE_TO_MANUAL_CLEAN_NOZZLE_POSITION_<extruder>` is registered for stock 2.2.0
+  `INNER_PAUSE WRAPHEAD=1` (only where the park block exists, as upstream).
+- Flow K resets after a nozzle change when stock 2.2.0 provides
+  `flow_calibrator.reset_calibrate_k`; older stock skips it silently.
+- PARK no longer prints an `extruder -> extruder` switch line.
+
 ## 1.99-enhanced.10 — 2026-12-13
 
 ### Fixed
